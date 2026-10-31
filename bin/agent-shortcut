@@ -13,6 +13,7 @@ import dbus
 MODS = {"meta": 0x10000000, "ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000}
 KEYS = {"`": 0x60, "quoteleft": 0x60, "space": 0x20, "return": 0x01000004}
 LAUNCH = ["claude-agent.desktop", "_launch", "Claude Code", "Launch Claude Code"]
+SET_PRESENT, NO_AUTOLOADING = 2, 4  # KGlobalAccel::SetShortcutFlag
 
 
 def parse(spec):
@@ -43,8 +44,11 @@ def main():
         kga.setForeignShortcutKeys(action_id, dbus.Array(keep, signature="(ai)"))
         print(f"freed {spec} from {action_id[2]}: {action_id[3]}")
 
+    # SetPresent marks the action active; without it the key is registered
+    # but kglobalaccel ignores presses until the next login.
     kga.doRegister(LAUNCH)
-    kga.setForeignShortcutKeys(LAUNCH, dbus.Array([seq(code)], signature="(ai)"))
+    kga.setShortcutKeys(LAUNCH, dbus.Array([seq(code)], signature="(ai)"),
+                        dbus.UInt32(SET_PRESENT | NO_AUTOLOADING))
     print(f"{spec} -> Claude Code")
 
 

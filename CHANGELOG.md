@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 — 2026-10-31
+- Fix: Meta+` still did nothing on a real key press. agent-shortcut now registers
+  with SetPresent, so kglobalaccel treats the action as active right away.
+
 ## 1.0.1 — 2026-10-31
 - Fix: Meta+` did nothing. The Plasma session PATH has no ~/.local/bin, so the
   desktop entry now uses an absolute Exec path (written by install.sh).
