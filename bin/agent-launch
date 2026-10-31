@@ -5,5 +5,14 @@
 
 cd "${AGENT_WORKDIR:-$HOME/work}" 2>/dev/null || cd "$HOME"
 
-exec "${AGENT_TERMINAL:-kitty}" --class agent --title "Claude Code" \
+set -- "${AGENT_TERMINAL:-kitty}" --class agent --title "Claude Code" \
     claude --permission-mode "${AGENT_PERMISSION_MODE:-auto}" "$@"
+
+# From a shell, detach so the calling terminal gets its prompt back and
+# isn't sprayed with the new terminal's log output. From the desktop
+# (shortcut, crash notification) stay attached so logs reach the journal.
+if [ -t 1 ]; then
+    setsid -f "$@" >/dev/null 2>&1 </dev/null
+else
+    exec "$@"
+fi

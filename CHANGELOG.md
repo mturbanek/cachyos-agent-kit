@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 — 2026-10-31
+- agent-launch run from a shell now detaches: the prompt comes back immediately
+  and kitty log noise (e.g. "Unknown OSC escape code") stays out of your terminal.
+
 ## 1.0.2 — 2026-10-31
 - Fix: Meta+` still did nothing on a real key press. agent-shortcut now registers
   with SetPresent, so kglobalaccel treats the action as active right away.
