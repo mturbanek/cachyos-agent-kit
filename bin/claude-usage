@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Print Claude subscription usage (session + weekly limits) as JSON.
+
+Uses Claude Code's own OAuth login from ~/.claude/.credentials.json.
+The token is never refreshed here: refreshing rotates the stored login and
+could sign Claude Code out. When it has expired, the last cached result is
+returned with an "error" until Claude Code is next used and refreshes it.
+
+usage: claude-usage [--force]    --force skips the cache
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+CREDS = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / ".credentials.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "agent-kit" / "claude-usage.json"
+URL = "https://api.anthropic.com/api/oauth/usage"
+MAX_AGE = 120  # seconds a cached result is reused
+
+
+def load_cache():
+    try:
+        return json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def save_cache(data):
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CACHE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(CACHE)
+
+
+def summarize(raw, oauth):
+    limits = {l["group"]: l for l in raw.get("limits") or [] if l.get("group")}
+
+    def window(group, legacy):
+        l = limits.get(group)
+        if l:
+            return {"percent": l.get("percent"), "resets_at": l.get("resets_at"),
+                    "severity": l.get("severity", "normal")}
+        w = raw.get(legacy) or {}
+        return {"percent": w.get("utilization"), "resets_at": w.get("resets_at"), "severity": "normal"}
+
+    breakdown = (raw.get("seven_day_breakdown") or {}).get("rows") or []
+    return {
+        "plan": oauth.get("subscriptionType", ""),
+        "session": window("session", "five_hour"),
+        "weekly": window("weekly", "seven_day"),
+        "breakdown": [{"name": r["display_name"], "percent": r["percent"]}
+                      for r in breakdown if r.get("percent")],
+        "fetched_at": int(time.time()),
+    }
+
+
+def fetch():
+    oauth = json.loads(CREDS.read_text())["claudeAiOauth"]
+    if oauth.get("expiresAt", 0) / 1000 < time.time():
+        raise RuntimeError("Login expired — open Claude Code to refresh it")
+    req = urllib.request.Request(URL, headers={
+        "Authorization": f"Bearer {oauth['accessToken']}",
+        "anthropic-beta": "oauth-2025-04-20",
+        "User-Agent": "cachyos-agent-kit",
+    })
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return summarize(json.load(resp), oauth)
+
+
+def main():
+    cached = load_cache()
+    force = "--force" in sys.argv
+    if cached and not cached.get("error") and not force \
+            and time.time() - cached.get("fetched_at", 0) < MAX_AGE:
+        print(json.dumps(cached))
+        return
+
+    try:
+        data = fetch()
+        save_cache(data)
+    except Exception as e:  # report any failure to the widget instead of crashing
+        data = dict(cached or {}, error=str(e))
+    print(json.dumps(data))
+
+
+if __name__ == "__main__":
+    main()

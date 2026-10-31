@@ -16,7 +16,7 @@ mkdir -p "$BIN" "$SKILLS" "$HOME/.agents/skills" \
     "$HOME/.config/systemd/user" "$HOME/.config/fish/conf.d" \
     "$HOME/.local/share/applications" "$HOME/.config/agent-kit"
 
-install -m755 bin/agent-launch bin/crash-watch bin/crash-mute bin/agent-shortcut "$BIN/"
+install -m755 bin/agent-launch bin/crash-watch bin/crash-mute bin/agent-shortcut bin/claude-usage "$BIN/"
 sed "s|@BIN@|$BIN|" applications/claude-agent.desktop >"$HOME/.local/share/applications/claude-agent.desktop"
 install -m644 fish/agent.fish "$HOME/.config/fish/conf.d/"
 install -m644 systemd/crash-watch.service "$HOME/.config/systemd/user/"
@@ -38,5 +38,9 @@ systemctl --user enable --now crash-watch.service
 systemctl --user restart crash-watch.service
 
 "$BIN/agent-shortcut" "$SHORTCUT"
+
+# Usage widget: add it to a panel via "Add Widgets…" → "Claude Usage".
+kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 ||
+    kpackagetool6 -t Plasma/Applet -i plasmoid >/dev/null
 
 echo "Installed. Open a new fish shell for the cx/cxc/cxa abbreviations."

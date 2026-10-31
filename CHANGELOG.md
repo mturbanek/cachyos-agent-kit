@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0 — 2026-10-31
+- Claude Usage panel widget (session + weekly limits, reset countdowns,
+  usage split, Open Claude Code) backed by the new `claude-usage` script.
+
 ## 1.0.3 — 2026-10-31
 - agent-launch run from a shell now detaches: the prompt comes back immediately
   and kitty log noise (e.g. "Unknown OSC escape code") stays out of your terminal.

@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "io.github.mturbanek.claudeusage",
+        "Name": "Claude Usage",
+        "Description": "Claude subscription session and weekly limits",
+        "Icon": "speedometer",
+        "Category": "System Information",
+        "Authors": [{ "Name": "mturbanek" }],
+        "License": "MIT",
+        "Version": "1.1.0"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
