@@ -45,7 +45,7 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 ```sh
 systemctl --user disable --now crash-watch
 rm ~/.local/bin/{agent-launch,crash-watch,crash-mute,agent-shortcut} \
-   ~/.local/share/applications/agent.desktop ~/.config/fish/conf.d/agent.fish \
+   ~/.local/share/applications/claude-agent.desktop ~/.config/fish/conf.d/agent.fish \
    ~/.config/systemd/user/crash-watch.service ~/.agents/skills/{diagnose-crash,cachyos-system}
 rm -r ~/.claude/skills/diagnose-crash
 ```

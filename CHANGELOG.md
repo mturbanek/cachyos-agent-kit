@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — 2026-10-31
+- Fix: Meta+` did nothing. The Plasma session PATH has no ~/.local/bin, so the
+  desktop entry now uses an absolute Exec path (written by install.sh).
+- Desktop entry renamed to claude-agent.desktop.
+
 ## 1.0.0 — 2026-10-31
 - agent-launch + Meta+` shortcut (agent-shortcut, kglobalaccel D-Bus)
 - crash-watch user service, crash-mute, diagnose-crash skill

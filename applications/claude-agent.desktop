@@ -2,7 +2,7 @@
 Type=Application
 Name=Claude Code
 Comment=Open Claude Code in a terminal
-Exec=agent-launch
+Exec=@BIN@/agent-launch
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;

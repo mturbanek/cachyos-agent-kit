@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind a global KDE shortcut to agent.desktop, the same way System Settings does.
+"""Bind a global KDE shortcut to claude-agent.desktop, the same way System Settings does.
 
 usage: agent-shortcut [KEY]    KEY defaults to Meta+`  (Meta+QuoteLeft)
 
@@ -12,7 +12,7 @@ import dbus
 
 MODS = {"meta": 0x10000000, "ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000}
 KEYS = {"`": 0x60, "quoteleft": 0x60, "space": 0x20, "return": 0x01000004}
-LAUNCH = ["agent.desktop", "_launch", "Claude Code", "Launch Claude Code"]
+LAUNCH = ["claude-agent.desktop", "_launch", "Claude Code", "Launch Claude Code"]
 
 
 def parse(spec):
