@@ -1,0 +1,36 @@
+#!/bin/bash
+# Follow systemd-coredump in the journal and offer to hand each new crash
+# of one of this user's processes to Claude Code.
+
+set -u
+
+COREDUMP_MSG=fc2e22bc6ee647b6b90729ab34a250b1
+MUTE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/agent-kit/crash-mute"
+COOLDOWN=60   # seconds before the same program can notify again
+
+declare -A last_seen
+
+offer() {
+    local pid=$1 comm=$2 sig=$3
+    local choice
+    choice=$(notify-send -a "Crash watch" -i dialog-error -u normal \
+        --action=diagnose="Diagnose" --wait \
+        "Process crashed: $comm" "PID $pid died with signal $sig.")
+    [ "$choice" = diagnose ] && agent-launch "/diagnose-crash $pid"
+}
+
+journalctl -f -n0 -o json MESSAGE_ID=$COREDUMP_MSG |
+while read -r line; do
+    IFS=$'\t' read -r uid pid comm sig < <(jq -r \
+        '[.COREDUMP_UID, .COREDUMP_PID, .COREDUMP_COMM, .COREDUMP_SIGNAL_NAME // .COREDUMP_SIGNAL] | @tsv' \
+        <<<"$line")
+
+    [ "$uid" = "$(id -u)" ] || continue
+    [ -f "$MUTE_FILE" ] && grep -qxF "$comm" "$MUTE_FILE" && continue
+
+    now=$(date +%s)
+    (( now - ${last_seen[$comm]:-0} < COOLDOWN )) && continue
+    last_seen[$comm]=$now
+
+    offer "$pid" "$comm" "$sig" &
+done

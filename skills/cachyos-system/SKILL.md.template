@@ -1,0 +1,36 @@
+---
+name: cachyos-system
+description: How this machine is set up (hardware, boot, storage, custom services, known log noise) and the rules for changing it. Use for any task that inspects, troubleshoots, or modifies this system's configuration.
+---
+
+# <hostname> system guide
+
+## Hardware
+- CPU / GPU / RAM:
+- Storage:
+- Displays and peripherals worth knowing about:
+
+## Software baseline
+- Distro and kernel, desktop/session (e.g. CachyOS, KDE Plasma Wayland)
+- Bootloader and encryption (e.g. Limine + LUKS via sd-encrypt; kernel cmdline in /etc/default/limine)
+- Scheduler and tuning
+- Default terminal and shell
+
+## Storage and mounts
+- Root filesystem, snapshots (snapper / snap-pac)
+- Data disks and network mounts (automount? what happens when the NAS is offline?)
+- Backups: what tool, what's covered, what isn't
+
+## Custom services (things I built)
+| Unit / tool | What it does | Where it lives | Repo |
+|---|---|---|---|
+
+## Known benign log noise
+Don't report these as problems:
+-
+
+## Rules for changing this system
+- Back up a file before editing anything under /etc: `cp file file.bak-$(date +%Y%m%d-%H%M%S)`.
+- Prefer user units and drop-ins over editing package-owned files.
+- Commands that need root: write them to a script for me to run with sudo, instead of running them.
+- Explain what a change does and how to undo it before making it.

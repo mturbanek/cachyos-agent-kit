@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Claude Code
+Comment=Open Claude Code in a terminal
+Exec=agent-launch
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+StartupWMClass=agent

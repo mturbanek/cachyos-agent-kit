@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Bind a global KDE shortcut to agent.desktop, the same way System Settings does.
+
+usage: agent-shortcut [KEY]    KEY defaults to Meta+`  (Meta+QuoteLeft)
+
+Any other action that owns KEY gives it up but keeps the rest of its keys,
+e.g. KWin's "Walk Through Windows of Current Application" keeps Alt+`.
+"""
+import sys
+
+import dbus
+
+MODS = {"meta": 0x10000000, "ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000}
+KEYS = {"`": 0x60, "quoteleft": 0x60, "space": 0x20, "return": 0x01000004}
+LAUNCH = ["agent.desktop", "_launch", "Claude Code", "Launch Claude Code"]
+
+
+def parse(spec):
+    *mods, key = spec.lower().split("+")
+    code = KEYS.get(key) or ord(key.upper())
+    for m in mods:
+        code |= MODS[m]
+    return code
+
+
+def seq(code):
+    return dbus.Struct((dbus.Array([code, 0, 0, 0], signature="i"),))
+
+
+def main():
+    spec = sys.argv[1] if len(sys.argv) > 1 else "Meta+`"
+    code = parse(spec)
+    kga = dbus.Interface(
+        dbus.SessionBus().get_object("org.kde.kglobalaccel", "/kglobalaccel"),
+        "org.kde.KGlobalAccel",
+    )
+
+    for owner in kga.getGlobalShortcutsByKey(code):
+        action_id = [str(owner[2]), str(owner[0]), str(owner[3]), str(owner[1])]
+        if action_id[:2] == LAUNCH[:2]:
+            continue
+        keep = [s for s in kga.shortcutKeys(action_id) if int(s[0][0]) != code]
+        kga.setForeignShortcutKeys(action_id, dbus.Array(keep, signature="(ai)"))
+        print(f"freed {spec} from {action_id[2]}: {action_id[3]}")
+
+    kga.doRegister(LAUNCH)
+    kga.setForeignShortcutKeys(LAUNCH, dbus.Array([seq(code)], signature="(ai)"))
+    print(f"{spec} -> Claude Code")
+
+
+if __name__ == "__main__":
+    main()

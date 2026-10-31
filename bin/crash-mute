@@ -1,0 +1,18 @@
+#!/bin/sh
+# crash-mute              list muted programs
+# crash-mute <comm>       stop crash notifications for <comm>
+# crash-mute <comm> off   unmute <comm>
+# <comm> is the process name as shown by `coredumpctl list` (COMM column).
+
+MUTE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/agent-kit/crash-mute"
+mkdir -p "$(dirname "$MUTE_FILE")"
+touch "$MUTE_FILE"
+
+case $# in
+    0) cat "$MUTE_FILE" ;;
+    1) grep -qxF "$1" "$MUTE_FILE" || echo "$1" >>"$MUTE_FILE"; echo "muted: $1" ;;
+    2) [ "$2" = off ] || { echo "usage: crash-mute [<comm> [off]]" >&2; exit 2; }
+       grep -vxF "$1" "$MUTE_FILE" >"$MUTE_FILE.tmp"; mv "$MUTE_FILE.tmp" "$MUTE_FILE"
+       echo "unmuted: $1" ;;
+    *) echo "usage: crash-mute [<comm> [off]]" >&2; exit 2 ;;
+esac

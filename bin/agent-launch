@@ -1,0 +1,9 @@
+#!/bin/sh
+# Open Claude Code in its own terminal window.
+# Extra arguments are passed through as the starting prompt,
+# e.g. agent-launch "/diagnose-crash 1234".
+
+cd "${AGENT_WORKDIR:-$HOME/work}" 2>/dev/null || cd "$HOME"
+
+exec "${AGENT_TERMINAL:-kitty}" --class agent --title "Claude Code" \
+    claude --permission-mode "${AGENT_PERMISSION_MODE:-auto}" "$@"
