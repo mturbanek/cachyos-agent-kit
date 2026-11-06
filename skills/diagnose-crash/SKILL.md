@@ -1,16 +1,28 @@
 ---
 name: diagnose-crash
-description: Diagnose a crashed process from its systemd-coredump record. Use when given a PID from a crash notification or `coredumpctl list`, or when the user asks why a program crashed.
-argument-hint: <pid>
+description: Diagnose a crashed process from its systemd-coredump record or a Firefox crash dump. Use when given a PID or .dmp path from a crash notification or `coredumpctl list`, or when the user asks why a program crashed.
+argument-hint: <pid> | <firefox .dmp path>
 ---
 
 # Diagnose a crash
 
-Argument: the PID of the crashed process (`$ARGUMENTS`). If none was given, use the newest entry in `coredumpctl list --no-pager`.
+Argument (`$ARGUMENTS`): the PID of the crashed process, or the path to a Firefox `.dmp` file (the path may contain spaces). If none was given, use the newest entry in `coredumpctl list --no-pager`.
 
 Work read-only. Do not change system state, restart services, or install packages without asking.
 
-## Steps
+## Firefox crash dumps
+
+If the argument is a `.dmp` path, follow these steps instead of the coredump steps below:
+
+1. **Record**: run `firefox-crash-info "<path>"`. Do not read the `.extra` file directly: it holds the page URL, telemetry IDs and add-on list, and the helper prints only safe fields. Do not submit the crash report, or move or delete the dump.
+2. **Who caused it**: check the `Source` line. "ANOTHER process" means something killed Firefox, so it isn't a bug inside Firefox itself. A SIGABRT with `kwin_killer_helper` in the journal at that moment points to KWin's "Not Responding → Terminate" dialog, so ask why Firefox hung. Look for the sender's PID with `journalctl _PID=<pid>`, though it may have logged nothing.
+3. **Context**: same as step 3 below, around the printed time. Include wakes and repeated `NVRM` lines.
+4. **Versions**: `pacman -Qi firefox`, plus any recent graphics driver or Mesa updates in `/var/log/pacman.log`.
+5. **History**: list `*.dmp` files with dates in `~/.config/mozilla/firefox/Crash Reports/pending/` and `~/.config/mozilla/firefox/*/minidumps/` (older installs use `~/.mozilla/firefox/`).
+
+The stack has no function names, only library plus offset, so name the library and don't guess the function. Then write the report below.
+
+## Coredump steps
 
 1. **Record**: `coredumpctl info --no-pager <pid>` gives the executable, signal, command line, timestamp, whether the core is still stored, and a stack trace if one could be symbolized.
 2. **Backtrace**: when the core is present and the trace in step 1 is thin, run

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Follow systemd-coredump in the journal and offer to hand each new crash
-# of one of this user's processes to Claude Code.
+# Offer to hand each new crash of one of this user's processes to Claude Code.
+# Follows systemd-coredump in the journal, and polls for Firefox crash dumps,
+# because Firefox catches its own crashes and they never reach systemd-coredump.
 
 set -u
 
@@ -8,7 +9,16 @@ COREDUMP_MSG=fc2e22bc6ee647b6b90729ab34a250b1
 MUTE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/agent-kit/crash-mute"
 COOLDOWN=60   # seconds before the same program can notify again
 
+FIREFOX_ROOTS=("${XDG_CONFIG_HOME:-$HOME/.config}/mozilla/firefox" "$HOME/.mozilla/firefox")
+FIREFOX_SEEN="${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit/firefox-dumps-seen"
+FIREFOX_POLL=${CRASH_WATCH_POLL:-10}             # seconds between checks
+FIREFOX_START_DELAY=${CRASH_WATCH_START_DELAY:-30} # lets notifications come up after login
+
 declare -A last_seen
+
+is_muted() {
+    [ -f "$MUTE_FILE" ] && grep -qxF "$1" "$MUTE_FILE"
+}
 
 offer() {
     local pid=$1 comm=$2 sig=$3
@@ -19,6 +29,54 @@ offer() {
     [ "$choice" = diagnose ] && agent-launch "/diagnose-crash $pid"
 }
 
+offer_firefox() {
+    local dump=$1 kind body choice
+    kind=$(jq -r '.ProcessType // empty' "${dump%.dmp}.extra" 2>/dev/null)
+    case $kind in
+        main) body="The main browser process crashed." ;;
+        "")   body="A Firefox process crashed." ;;
+        *)    body="A background process crashed ($kind). The browser may still be running." ;;
+    esac
+    choice=$(notify-send -a "Crash watch" -i dialog-error -u normal \
+        --action=diagnose="Diagnose" --wait \
+        "Process crashed: firefox" "$body")
+    [ "$choice" = diagnose ] && agent-launch "/diagnose-crash $dump"
+}
+
+# Dumps at least 5 seconds old, so the files are finished being written. Main
+# process dumps go to "Crash Reports/pending", child dumps to <profile>/minidumps.
+list_firefox_dumps() {
+    find "${FIREFOX_ROOTS[@]}" -mindepth 3 -maxdepth 3 -type f -name '*.dmp' \
+        \( -path '*/Crash Reports/pending/*' -o -path '*/minidumps/*' \) \
+        ! -newermt '5 seconds ago' 2>/dev/null
+}
+
+# The seen list is kept on disk so a crash just before a reboot still notifies
+# after the next login. On first run, existing dumps count as already seen.
+watch_firefox() {
+    local dump id now last=0
+    mkdir -p "$(dirname "$FIREFOX_SEEN")"
+    if [ ! -f "$FIREFOX_SEEN" ]; then
+        list_firefox_dumps | xargs -r -d '\n' -n1 basename -s .dmp >"$FIREFOX_SEEN"
+    fi
+    sleep "$FIREFOX_START_DELAY"
+    while :; do
+        while IFS= read -r dump; do
+            id=$(basename "$dump" .dmp)
+            grep -qxF "$id" "$FIREFOX_SEEN" && continue
+            echo "$id" >>"$FIREFOX_SEEN"
+            is_muted firefox && continue
+            now=$(date +%s)
+            (( now - last < COOLDOWN )) && continue
+            last=$now
+            offer_firefox "$dump" &
+        done < <(list_firefox_dumps)
+        sleep "$FIREFOX_POLL"
+    done
+}
+
+watch_firefox &
+
 journalctl -f -n0 -o json MESSAGE_ID=$COREDUMP_MSG |
 while read -r line; do
     IFS=$'\t' read -r uid pid comm sig < <(jq -r \
@@ -26,7 +84,7 @@ while read -r line; do
         <<<"$line")
 
     [ "$uid" = "$(id -u)" ] || continue
-    [ -f "$MUTE_FILE" ] && grep -qxF "$comm" "$MUTE_FILE" && continue
+    is_muted "$comm" && continue
 
     now=$(date +%s)
     (( now - ${last_seen[$comm]:-0} < COOLDOWN )) && continue

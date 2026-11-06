@@ -45,6 +45,7 @@ This endpoint is undocumented and may change.
 ## Crash notifications
 
 - Only crashes of your own UID are shown. The same program notifies at most once a minute.
+- Firefox crashes are caught too. Firefox handles its own crashes, so they never reach systemd-coredump; `crash-watch` checks for new dumps every 10 seconds instead. A crash just before a reboot notifies after the next login. Mute these with `crash-mute firefox`. To summarize a dump by hand, without its URL and telemetry IDs: `firefox-crash-info <file.dmp>`.
 - `crash-mute <comm>` mutes a program, `crash-mute <comm> off` unmutes it, and `crash-mute` lists muted programs. `<comm>` is the COMM name from `coredumpctl list`.
 - To diagnose by hand: `agent-launch "/diagnose-crash <pid>"`, or run `/diagnose-crash` inside Claude Code.
 - To turn notifications off: `systemctl --user disable --now crash-watch`.
@@ -54,7 +55,7 @@ This endpoint is undocumented and may change.
 ```sh
 systemctl --user disable --now crash-watch
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,crash-watch,crash-mute,agent-shortcut,claude-usage} \
+rm ~/.local/bin/{agent-launch,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage} \
    ~/.local/share/applications/claude-agent.desktop ~/.config/fish/conf.d/agent.fish \
    ~/.config/systemd/user/crash-watch.service ~/.agents/skills/{diagnose-crash,cachyos-system}
 rm -r ~/.claude/skills/diagnose-crash

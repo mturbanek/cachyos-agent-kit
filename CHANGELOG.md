@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 — 2026-11-05
+- crash-watch now notifies about Firefox crashes, which never reach
+  systemd-coredump, including a crash just before a reboot.
+- New `firefox-crash-info` summarizes a dump without its URL or telemetry IDs.
+- `/diagnose-crash` accepts a Firefox `.dmp` path as well as a PID.
+
 ## 1.1.0 — 2026-10-31
 - Claude Usage panel widget (session + weekly limits, reset countdowns,
   usage split, Open Claude Code) backed by the new `claude-usage` script.

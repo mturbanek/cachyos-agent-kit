@@ -1,0 +1,127 @@
+#!/usr/bin/env -S python3 -I
+"""Summarize a Firefox crash dump: firefox-crash-info <file.dmp>
+
+Reads the minidump's exception record and an allowlist of fields from the
+.extra file beside it. Only allowlisted fields are printed, because .extra also
+holds the page URL, telemetry IDs and the add-on list.
+"""
+import datetime
+import json
+import os
+import signal
+import struct
+import sys
+
+EXCEPTION_STREAM = 6
+MISC_INFO_STREAM = 15
+TOP_FRAMES = 20
+EXTRA_FIELDS = (
+    "ProductName", "Version", "BuildID", "ProcessType", "MozCrashReason",
+    "StartupCrash", "LastStartupWasCrash", "UptimeTS", "IsWayland",
+    "AdapterDriverVersion", "GraphicsNumRenderers", "GraphicsNumActiveRenderers",
+    "GraphicsCriticalError", "LinuxUnderMemoryPressure",
+    "AvailablePhysicalMemory", "AvailableSwapMemory", "Notes",
+)
+
+
+def s32(value):
+    return value - (1 << 32) if value >= (1 << 31) else value
+
+
+def signal_name(signo):
+    try:
+        return signal.Signals(signo).name
+    except ValueError:
+        return f"signal {signo}"
+
+
+def read_exception(data):
+    """Return (thread id, signal, si_code, address, process id or None)."""
+    if data[:4] != b"MDMP":
+        raise ValueError("not a minidump")
+    count, directory = struct.unpack_from("<II", data, 8)
+    streams = {}
+    for i in range(count):
+        kind, _, rva = struct.unpack_from("<III", data, directory + i * 12)
+        streams[kind] = rva
+    if EXCEPTION_STREAM not in streams:
+        raise ValueError("minidump has no exception record")
+    tid, _, signo, si_code, _, address = struct.unpack_from(
+        "<IIIIQQ", data, streams[EXCEPTION_STREAM])
+    pid = None
+    if MISC_INFO_STREAM in streams:
+        _, flags, misc_pid = struct.unpack_from("<III", data, streams[MISC_INFO_STREAM])
+        if flags & 1:  # MD_MISCINFO_FLAGS1_PROCESS_ID
+            pid = misc_pid
+    return tid, signo, s32(si_code), address, pid
+
+
+def describe_source(tid, si_code, address, pid):
+    if si_code > 0:
+        return f"raised by the kernel (si_code {si_code}), fault address {address:#x}"
+    # For user-sent signals the address field overlays si_pid and si_uid.
+    sender, uid = address & 0xffffffff, address >> 32
+    own = sender in (tid, pid)
+    who = "this process itself (abort or self-kill)" if own else "ANOTHER process"
+    return f"sent by {who}: PID {sender}, UID {uid} (si_code {si_code})"
+
+
+def crash_frames(extra):
+    traces = extra.get("StackTraces")
+    if isinstance(traces, str):
+        traces = json.loads(traces)
+    if not traces or traces.get("crash_thread") is None:
+        return []
+    modules = traces.get("modules", [])
+    lines = []
+    frames = traces["threads"][traces["crash_thread"]]["frames"]
+    for n, frame in enumerate(frames[:TOP_FRAMES]):
+        index = frame.get("module_index")
+        ip = int(frame["ip"], 16)
+        if index is None:
+            lines.append(f"  #{n:<2} {ip:#x}  [{frame.get('trust')}]")
+        else:
+            module = modules[index]
+            offset = ip - int(module["base_address"], 16)
+            name = os.path.basename(module.get("filename") or "?")
+            lines.append(f"  #{n:<2} {name}+{offset:#x}  [{frame.get('trust')}]")
+    return lines
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__.strip().splitlines()[0])
+    path = sys.argv[1]
+    with open(path, "rb") as f:
+        tid, signo, si_code, address, pid = read_exception(f.read())
+
+    extra = {}
+    extra_path = os.path.splitext(path)[0] + ".extra"
+    if os.path.exists(extra_path):
+        with open(extra_path) as f:
+            extra = json.load(f)
+
+    when = extra.get("CrashTime")
+    if when:
+        when = datetime.datetime.fromtimestamp(int(when)).astimezone()
+    else:
+        when = datetime.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
+    print(f"Time:     {when:%Y-%m-%d %H:%M:%S %Z}")
+    print(f"Signal:   {signal_name(signo)}")
+    print(f"Source:   {describe_source(tid, si_code, address, pid)}")
+    print(f"Thread:   {tid}")
+
+    if not extra:
+        print("No readable .extra file, so there are no process details or stack.")
+        return
+    for key in EXTRA_FIELDS:
+        if key in extra:
+            print(f"{key}: {str(extra[key])[:400]}")
+    frames = crash_frames(extra)
+    if frames:
+        print("Crashing thread (unsymbolized):")
+        print("\n".join(frames))
+
+
+if __name__ == "__main__":
+    main()
