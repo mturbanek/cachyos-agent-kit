@@ -98,24 +98,43 @@ PlasmoidItem {
           + (usage.error ? "\n" + usage.error : "")
         : (usage.error || i18n("Loading…"))
 
+    // In a vertical panel the width is fixed by the panel thickness, so stack
+    // the icon above the label and claim height instead of width.
+    readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
+
     compactRepresentation: MouseArea {
-        Layout.minimumWidth: row.implicitWidth
-        Layout.preferredWidth: row.implicitWidth
+        Layout.minimumWidth: root.vertical ? -1 : grid.implicitWidth
+        Layout.preferredWidth: root.vertical ? -1 : grid.implicitWidth
+        Layout.minimumHeight: root.vertical ? grid.implicitHeight : -1
+        Layout.preferredHeight: root.vertical ? grid.implicitHeight : -1
         onClicked: root.expanded = !root.expanded
 
-        RowLayout {
-            id: row
+        GridLayout {
+            id: grid
             anchors.centerIn: parent
-            spacing: Kirigami.Units.smallSpacing
+            width: root.vertical ? parent.width : implicitWidth
+            flow: root.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+            rows: root.vertical ? 2 : 1
+            columns: root.vertical ? 1 : 2
+            rowSpacing: 0
+            columnSpacing: Kirigami.Units.smallSpacing
 
             Kirigami.Icon {
                 source: "speedometer"
+                Layout.alignment: Qt.AlignCenter
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
                 color: root.levelColor(Math.max(root.session.percent || 0, root.weekly.percent || 0))
                 isMask: true
             }
             PlasmaComponents.Label {
+                Layout.alignment: Qt.AlignCenter
+                Layout.fillWidth: root.vertical
+                Layout.maximumWidth: root.vertical ? grid.width : -1
+                horizontalAlignment: Text.AlignHCenter
+                // Shrink "100%" to fit a thin vertical panel instead of overflowing it
+                fontSizeMode: root.vertical ? Text.HorizontalFit : Text.FixedSize
+                minimumPixelSize: 6
                 text: root.hasData ? `${root.session.percent}%` : "–"
                 color: root.levelColor(root.session.percent || 0)
                 opacity: root.usage.error ? 0.6 : 1

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — 2026-11-07
+- Claude Usage widget fits vertical panels: the icon stacks above the
+  percentage, which shrinks to the panel width instead of overflowing it.
+
 ## 1.2.0 — 2026-11-05
 - crash-watch now notifies about Firefox crashes, which never reach
   systemd-coredump, including a crash just before a reboot.
