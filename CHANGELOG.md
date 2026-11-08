@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 — 2026-11-08
+- Dictation overlay redesigned: a frameless frosted-glass orb (Quickshell
+  frontend) with an accent ring that swells with your voice, an inner
+  tracker ring and a mic/hourglass glyph, replacing the GTK4 waveform strip.
+- Colors follow the KDE color scheme: `dictation-osd-theme` builds a
+  "plasma" style package from kdeglobals; a path unit regenerates it on change.
+- The installer fetches the overlay QML from Voxtype's signed source archive.
+
 ## 1.5.0 — 2026-11-08
 - Dictation: `Meta+Ctrl+Z` has Claude Haiku tidy the text before typing
   (`dictation-clean`), `Meta+Alt+Z` opens Claude Code with the spoken prompt

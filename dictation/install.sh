@@ -8,8 +8,8 @@
 #   Meta+Alt+Z    speak a prompt to Claude Code DICTATION_AGENT_SHORTCUT
 #   Meta+Shift+Z  cancel                        DICTATION_CANCEL_SHORTCUT
 #
-# Asks for sudo once, to install ydotool, wl-clipboard and gtk4-layer-shell
-# from the repos. Everything else goes in your home directory: the verified
+# Asks for sudo once, to install ydotool, wl-clipboard and quickshell from
+# the repos. Everything else goes in your home directory: the verified
 # Voxtype binaries in ~/.local/bin, its config, the model (~1.6 GB), and two
 # user services. Safe to re-run.
 
@@ -27,7 +27,9 @@ CLEAN_SHORTCUT=${DICTATION_CLEAN_SHORTCUT:-Meta+Ctrl+Z}
 AGENT_SHORTCUT=${DICTATION_AGENT_SHORTCUT:-Meta+Alt+Z}
 CANCEL_SHORTCUT=${DICTATION_CANCEL_SHORTCUT:-Meta+Shift+Z}
 # release asset suffix -> installed name (the OSD launcher finds its frontend beside it)
-declare -A BINARIES=([$VARIANT]=voxtype [linux-x86_64-osd]=voxtype-osd [linux-x86_64-osd-gtk4]=voxtype-osd-gtk4)
+declare -A BINARIES=([$VARIANT]=voxtype [linux-x86_64-osd]=voxtype-osd
+    [linux-x86_64-osd-quickshell]=voxtype-osd-quickshell [linux-x86_64-audio-bridge]=voxtype-audio-bridge)
+QML_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/quickshell
 BIN=$HOME/.local/bin
 URL=https://github.com/peteonrails/voxtype/releases/download/v$VERSION
 
@@ -38,9 +40,9 @@ for dep in curl gpg sha256sum systemctl python3; do
 done
 [ -x "$BIN/agent-shortcut" ] || { echo "Run ./install.sh first (agent-kit provides agent-shortcut)." >&2; exit 1; }
 
-step "Packages: ydotool (typing), wl-clipboard (fallback), gtk4-layer-shell (overlay)"
+step "Packages: ydotool (typing), wl-clipboard (fallback), quickshell (overlay)"
 missing=()
-for p in ydotool wl-clipboard gtk4-layer-shell; do pacman -Q "$p" >/dev/null 2>&1 || missing+=("$p"); done
+for p in ydotool wl-clipboard quickshell; do pacman -Q "$p" >/dev/null 2>&1 || missing+=("$p"); done
 if (( ${#missing[@]} )); then
     sudo pacman -S --needed "${missing[@]}"
 else
@@ -66,7 +68,7 @@ else
         curl -fsSL --proto '=https' -o "$tmp/$f" "$URL/$f"
     done
     gpg -q --verify "$tmp/SHA256SUMS.txt.asc" "$tmp/SHA256SUMS.txt"
-    for asset in "${need[@]}"; do
+    for asset in "${need[@]+"${need[@]}"}"; do
         file=voxtype-$VERSION-$asset
         curl -fsSL --proto '=https' -o "$tmp/$file" "$URL/$file"
         curl -fsSL --proto '=https' -o "$tmp/$file.asc" "$URL/$file.asc"
@@ -78,6 +80,30 @@ else
     unset GNUPGHOME
 fi
 "$BIN/voxtype" --version
+# The GTK4 overlay was replaced by the Quickshell one in agent-kit 1.6.
+rm -f "$BIN/voxtype-osd-gtk4"
+
+step "Overlay QML (from the signed source archive)"
+if [ "$(cat "$QML_DIR/.agent-kit-version" 2>/dev/null)" = "$VERSION" ]; then
+    echo "already installed"
+else
+    src=$(mktemp -d)
+    export GNUPGHOME=$src/gnupg
+    mkdir -m700 "$GNUPGHOME"
+    gpg -q --keyserver hkps://keys.openpgp.org --recv-keys "$FINGERPRINT"
+    curl -fsSL --proto '=https' -o "$src/voxtype-$VERSION.tar.gz" \
+        "https://github.com/peteonrails/voxtype/archive/refs/tags/v$VERSION.tar.gz"
+    curl -fsSL --proto '=https' -o "$src/voxtype-$VERSION.tar.gz.asc" "$URL/voxtype-$VERSION.tar.gz.asc"
+    gpg -q --verify "$src/voxtype-$VERSION.tar.gz.asc" "$src/voxtype-$VERSION.tar.gz"
+    unset GNUPGHOME
+    tar -xzf "$src/voxtype-$VERSION.tar.gz" -C "$src" "voxtype-$VERSION/quickshell"
+    rm -rf "$QML_DIR"
+    mkdir -p "$(dirname "$QML_DIR")"
+    cp -r "$src/voxtype-$VERSION/quickshell" "$QML_DIR"
+    echo "$VERSION" >"$QML_DIR/.agent-kit-version"
+    rm -rf "$src"
+    echo "signature OK, installed to $QML_DIR"
+fi
 
 step "Config"
 conf=${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml
@@ -97,6 +123,14 @@ else
     install -Dm644 dictation/config.toml "$conf"
     echo "wrote $conf"
 fi
+
+step "Overlay colors from your Plasma color scheme"
+install -m755 bin/dictation-osd-theme "$BIN/"
+"$BIN/dictation-osd-theme"
+install -m644 systemd/dictation-osd-theme.path systemd/dictation-osd-theme.service \
+    "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now dictation-osd-theme.path
 
 step "Model: $MODEL (~1.6 GB, verified by Voxtype)"
 "$BIN/voxtype" setup --download --model "$MODEL" --no-post-install

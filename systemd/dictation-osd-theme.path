@@ -1,0 +1,8 @@
+[Unit]
+Description=Follow Plasma color changes for the dictation overlay
+
+[Path]
+PathChanged=%h/.config/kdeglobals
+
+[Install]
+WantedBy=default.target

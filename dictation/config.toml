@@ -1,5 +1,5 @@
 # Voxtype config written by cachyos-agent-kit (dictation/install.sh).
-# agent-kit-config-version: 2
+# agent-kit-config-version: 4
 # Full reference: `voxtype config`, or docs/USER_MANUAL.md upstream.
 # Restart after changes: systemctl --user restart voxtype
 
@@ -46,16 +46,91 @@ fallback_to_clipboard = true
 type_delay_ms = 0
 
 [output.notification]
-# The overlay ([osd]) shows when the mic is live, so no popups.
+# The on-screen overlay below shows when the mic is live, so no popups.
 on_recording_start = false
 on_recording_stop = false
 on_transcription = false
 
 [osd]
-# On-screen mic visualizer while recording (voxtype-osd + voxtype-osd-gtk4,
-# needs gtk4-layer-shell). Without it, the start/stop beeps still play.
+# On-screen mic visualizer while recording: a frameless glass orb in your
+# Plasma accent color, drawn by Quickshell (voxtype-osd-quickshell). Colors
+# come from the "plasma" style package that dictation-osd-theme writes from
+# kdeglobals; re-run it after changing your color scheme.
 enabled = true
-frontend = "gtk4"
+frontend = "quickshell"
+style = "plasma"
+palette = "package"
+layout = "orb"
+position = "bottom-center"
+top_margin = 0.80
+
+[osd.frame]
+# The orb layout's frame is a circle; "surface" makes it frosted glass.
+background = "surface"
+border = "none"
+glow = true
+halo = true
+
+# Soft dark backdrop so the orb reads on bright wallpapers.
+[[osd.visual.layers]]
+type = "shadow"
+source = "peak"
+color = "background"
+order = -20
+gain = 1.3
+opacity = 0.85
+radius = 0.70
+
+# Accent wash that brightens as you speak.
+[[osd.visual.layers]]
+type = "pulse"
+source = "rms"
+color = "accent"
+order = 10
+gain = 2.0
+opacity = 0.20
+radius = 84
+speed = 0.8
+
+# Hero ring: breathes at rest, swells with your voice.
+[[osd.visual.layers]]
+type = "ring"
+source = "peak"
+color = "accent"
+order = 20
+gain = 2.6
+opacity = 1.0
+radius = 5
+base_scale = 0.30
+response_scale = 0.11
+response_curve = 0.55
+breath_scale = 0.02
+max_scale = 0.43
+speed = 1.0
+
+# Thin inner tracker, out of phase with the hero ring.
+[[osd.visual.layers]]
+type = "ring"
+source = "peak"
+color = "foreground"
+order = 30
+gain = 1.8
+opacity = 0.45
+radius = 2
+base_scale = 0.24
+response_scale = 0.08
+response_curve = 0.6
+breath_scale = 0.015
+max_scale = 0.32
+speed = 1.45
+
+# Mic glyph (an hourglass while transcribing), in the state color.
+[[osd.visual.layers]]
+type = "icon"
+source = "rms"
+order = 40
+gain = 0.30
+opacity = 0.95
 
 [text]
 # End a dictation with the word "submit" to press Enter after typing it.

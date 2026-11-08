@@ -88,12 +88,12 @@ dictation/install.sh        # safe to re-run; upgrades its own config (keeps a .
 | `Meta+Shift+Z` | throw the current recording away | `DICTATION_CANCEL_SHORTCUT` |
 
 What the installer does:
-- Installs `ydotool`, `wl-clipboard` and `gtk4-layer-shell` with sudo, the only root step.
-- Downloads Voxtype's Vulkan build and its on-screen overlay, and checks each one's GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
+- Installs `ydotool`, `wl-clipboard` and `quickshell` with sudo, the only root step.
+- Downloads Voxtype's Vulkan build and its Quickshell overlay (plus the overlay's QML files from the signed source archive), and checks each one's GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
 - Writes `~/.config/voxtype/config.toml` (only if missing) and downloads whisper `large-v3-turbo` (~1.6 GB).
 - Enables `ydotool` and `voxtype` user services and binds the shortcut.
 
-**Using it:** press the key, speak, press it again. Recording is a toggle because KWin shortcuts don't report key releases. A beep and an on-screen mic meter mean the mic is live. Music and videos pause while you talk.
+**Using it:** press the key, speak, press it again. Recording is a toggle because KWin shortcuts don't report key releases. A beep and a glowing orb in your Plasma accent color mean the mic is live: the ring swells as you speak, and the mic turns into an hourglass while it transcribes. Music and videos pause while you talk.
 
 - **Say "submit"** at the end to press Enter after the text is typed (handy for chat boxes and Claude prompts).
 - **Silence is dropped:** a recording with no speech is discarded instead of letting Whisper invent text.
@@ -104,6 +104,8 @@ What the installer does:
 **Typing:** KWin doesn't implement the virtual-keyboard protocol, so `wtype` can't type there. `ydotool` types through `/dev/uinput`, which logind already lets the active desktop user open (uaccess), so you don't need to join the `input` group. If typing fails, the text goes to the clipboard instead.
 
 **VRAM:** the model stays loaded on the GPU (~1.6 GB). To free that between recordings, set `on_demand_loading = true` in the config; each recording then waits briefly for the model to load.
+
+**Overlay colors** come from your KDE color scheme: `dictation-osd-theme` writes them to `~/.config/voxtype/osd/plasma/`, and a watcher re-runs it (and restarts voxtype) when you change the scheme or accent color. The orb's look is the `[osd]` section of the config.
 
 Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 
@@ -131,7 +133,9 @@ Dictation:
 
 ```sh
 systemctl --user disable --now voxtype ydotool
-rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-gtk4,dictation-agent,dictation-clean} ~/.config/systemd/user/voxtype.service \
+systemctl --user disable --now dictation-osd-theme.path
+rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge,dictation-agent,dictation-clean,dictation-osd-theme} \
+   ~/.config/systemd/user/{voxtype.service,dictation-osd-theme.path,dictation-osd-theme.service} \
    ~/.local/share/applications/dictation-{toggle,clean,agent,cancel}.desktop
 rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and models
 ```
