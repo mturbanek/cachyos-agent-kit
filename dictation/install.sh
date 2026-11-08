@@ -1,12 +1,17 @@
 #!/bin/bash
 # Local voice dictation for KDE Plasma: Voxtype (Whisper large-v3-turbo on the
-# GPU through Vulkan), toggled with a global shortcut, typing through ydotool.
+# GPU through Vulkan), toggled with global shortcuts, typing through ydotool.
 #
-# usage: dictation/install.sh            (DICTATION_SHORTCUT=Meta+Z by default)
+# usage: dictation/install.sh
+#   Meta+Z        dictate at the cursor         DICTATION_SHORTCUT
+#   Meta+Ctrl+Z   dictate, tidied by Claude     DICTATION_CLEAN_SHORTCUT
+#   Meta+Alt+Z    speak a prompt to Claude Code DICTATION_AGENT_SHORTCUT
+#   Meta+Shift+Z  cancel                        DICTATION_CANCEL_SHORTCUT
 #
-# Asks for sudo once, to install ydotool and wl-clipboard from the repos.
-# Everything else goes in your home directory: the verified Voxtype binary in
-# ~/.local/bin, its config, the model (~1.6 GB), and two user services.
+# Asks for sudo once, to install ydotool, wl-clipboard and gtk4-layer-shell
+# from the repos. Everything else goes in your home directory: the verified
+# Voxtype binaries in ~/.local/bin, its config, the model (~1.6 GB), and two
+# user services. Safe to re-run.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +23,11 @@ VARIANT=linux-x86_64-vulkan
 FINGERPRINT=9CCF7915B750CAE8B095ED1AA3FC9F33FD209279
 MODEL=large-v3-turbo
 SHORTCUT=${DICTATION_SHORTCUT:-Meta+Z}
+CLEAN_SHORTCUT=${DICTATION_CLEAN_SHORTCUT:-Meta+Ctrl+Z}
+AGENT_SHORTCUT=${DICTATION_AGENT_SHORTCUT:-Meta+Alt+Z}
+CANCEL_SHORTCUT=${DICTATION_CANCEL_SHORTCUT:-Meta+Shift+Z}
+# release asset suffix -> installed name (the OSD launcher finds its frontend beside it)
+declare -A BINARIES=([$VARIANT]=voxtype [linux-x86_64-osd]=voxtype-osd [linux-x86_64-osd-gtk4]=voxtype-osd-gtk4)
 BIN=$HOME/.local/bin
 URL=https://github.com/peteonrails/voxtype/releases/download/v$VERSION
 
@@ -28,42 +38,61 @@ for dep in curl gpg sha256sum systemctl python3; do
 done
 [ -x "$BIN/agent-shortcut" ] || { echo "Run ./install.sh first (agent-kit provides agent-shortcut)." >&2; exit 1; }
 
-step "Packages: ydotool (typing), wl-clipboard (fallback)"
+step "Packages: ydotool (typing), wl-clipboard (fallback), gtk4-layer-shell (overlay)"
 missing=()
-for p in ydotool wl-clipboard; do pacman -Q "$p" >/dev/null 2>&1 || missing+=("$p"); done
+for p in ydotool wl-clipboard gtk4-layer-shell; do pacman -Q "$p" >/dev/null 2>&1 || missing+=("$p"); done
 if (( ${#missing[@]} )); then
     sudo pacman -S --needed "${missing[@]}"
 else
     echo "already installed"
 fi
 
-step "Voxtype $VERSION ($VARIANT): download and verify"
+step "Voxtype $VERSION: download and verify"
 current=$("$BIN/voxtype" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
-if [ "$current" = "$VERSION" ]; then
+need=()
+for asset in "${!BINARIES[@]}"; do
+    name=${BINARIES[$asset]}
+    if [ "$current" != "$VERSION" ] || [ ! -x "$BIN/$name" ]; then need+=("$asset"); fi
+done
+if (( ${#need[@]} == 0 )); then
     echo "already installed"
 else
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    file=voxtype-$VERSION-$VARIANT
-    for f in "$file" "$file.asc" SHA256SUMS.txt SHA256SUMS.txt.asc; do
-        curl -fsSL --proto '=https' -o "$tmp/$f" "$URL/$f"
-    done
     export GNUPGHOME=$tmp/gnupg
     mkdir -m700 "$GNUPGHOME"
     gpg -q --keyserver hkps://keys.openpgp.org --recv-keys "$FINGERPRINT"
+    for f in SHA256SUMS.txt SHA256SUMS.txt.asc; do
+        curl -fsSL --proto '=https' -o "$tmp/$f" "$URL/$f"
+    done
     gpg -q --verify "$tmp/SHA256SUMS.txt.asc" "$tmp/SHA256SUMS.txt"
-    gpg -q --verify "$tmp/$file.asc" "$tmp/$file"
-    (cd "$tmp" && grep -E "  $file\$" SHA256SUMS.txt | sha256sum -c --quiet -)
-    echo "signature and checksum OK"
+    for asset in "${need[@]}"; do
+        file=voxtype-$VERSION-$asset
+        curl -fsSL --proto '=https' -o "$tmp/$file" "$URL/$file"
+        curl -fsSL --proto '=https' -o "$tmp/$file.asc" "$URL/$file.asc"
+        gpg -q --verify "$tmp/$file.asc" "$tmp/$file"
+        (cd "$tmp" && grep -E "  $file\$" SHA256SUMS.txt | sha256sum -c --quiet -)
+        install -Dm755 "$tmp/$file" "$BIN/${BINARIES[$asset]}"
+        echo "${BINARIES[$asset]}: signature and checksum OK"
+    done
     unset GNUPGHOME
-    install -Dm755 "$tmp/$file" "$BIN/voxtype"
 fi
 "$BIN/voxtype" --version
 
 step "Config"
 conf=${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml
-if [ -e "$conf" ]; then
-    echo "keeping your $conf (template: dictation/config.toml)"
+template_version=$(grep -oP 'agent-kit-config-version: \K[0-9]+' dictation/config.toml)
+if [ -e "$conf" ] && grep -q 'written by cachyos-agent-kit' "$conf"; then
+    have=$(grep -oP 'agent-kit-config-version: \K[0-9]+' "$conf" || echo 1)
+    if (( have < template_version )); then
+        cp "$conf" "$conf.bak-$(date +%Y%m%d-%H%M%S)"
+        install -m644 dictation/config.toml "$conf"
+        echo "upgraded $conf (v$have -> v$template_version); old copy kept as .bak-*"
+    else
+        echo "up to date: $conf"
+    fi
+elif [ -e "$conf" ]; then
+    echo "keeping your own $conf (compare with dictation/config.toml)"
 else
     install -Dm644 dictation/config.toml "$conf"
     echo "wrote $conf"
@@ -100,15 +129,25 @@ systemctl --user daemon-reload
 systemctl --user enable voxtype.service
 systemctl --user restart voxtype.service
 
-step "Shortcut: $SHORTCUT"
-sed "s|@BIN@|$BIN|" applications/dictation-toggle.desktop \
-    >"$HOME/.local/share/applications/dictation-toggle.desktop"
-"$BIN/agent-shortcut" "$SHORTCUT" dictation-toggle.desktop "Dictation"
+step "Claude profiles and shortcuts"
+install -m755 bin/dictation-agent bin/dictation-clean "$BIN/"
+bind() {   # bind <key> <desktop id> <name>
+    sed "s|@BIN@|$BIN|" "applications/$2" >"$HOME/.local/share/applications/$2"
+    "$BIN/agent-shortcut" "$1" "$2" "$3"
+}
+bind "$SHORTCUT" dictation-toggle.desktop "Dictation"
+bind "$CLEAN_SHORTCUT" dictation-clean.desktop "Dictation: cleaned up"
+bind "$AGENT_SHORTCUT" dictation-agent.desktop "Dictation: ask Claude"
+bind "$CANCEL_SHORTCUT" dictation-cancel.desktop "Dictation: cancel"
 
 cat <<EOF
 
 Done. Click into a text field, press $SHORTCUT, speak, press $SHORTCUT again.
-A beep and a "Recording" notification mean the mic is live.
+A beep and the overlay mean the mic is live. End with "submit" to press Enter.
+
+  $CLEAN_SHORTCUT   same, tidied by Claude Haiku before typing
+  $AGENT_SHORTCUT   speak a prompt; a Claude Code window opens with it
+  $CANCEL_SHORTCUT  throw the current recording away
 
   Status:   voxtype status        Logs: journalctl --user -u voxtype -f
   Config:   $conf

@@ -1,4 +1,5 @@
 # Voxtype config written by cachyos-agent-kit (dictation/install.sh).
+# agent-kit-config-version: 2
 # Full reference: `voxtype config`, or docs/USER_MANUAL.md upstream.
 # Restart after changes: systemctl --user restart voxtype
 
@@ -45,7 +46,41 @@ fallback_to_clipboard = true
 type_delay_ms = 0
 
 [output.notification]
-# Stays up while recording: the on-screen sign that the mic is live.
-on_recording_start = true
+# The overlay ([osd]) shows when the mic is live, so no popups.
+on_recording_start = false
 on_recording_stop = false
 on_transcription = false
+
+[osd]
+# On-screen mic visualizer while recording (voxtype-osd + voxtype-osd-gtk4,
+# needs gtk4-layer-shell). Without it, the start/stop beeps still play.
+enabled = true
+frontend = "gtk4"
+
+[text]
+# End a dictation with the word "submit" to press Enter after typing it.
+smart_auto_submit = true
+filter_filler_words = true
+# Fixes for words Whisper mishears (case-insensitive). Add your own.
+replacements = { "cachy os" = "CachyOS", "cashy os" = "CachyOS", "k win" = "KWin", "vox type" = "Voxtype", "lemon bootloader" = "Limine bootloader" }
+
+[vad]
+# Throw away recordings with no speech, so an accidental Meta+Z doesn't make
+# Whisper invent "Thank you for watching." Energy detection needs no model.
+enabled = true
+backend = "energy"
+
+# Profiles, each bound to its own shortcut by dictation/install.sh.
+
+# Meta+Alt+Z: open Claude Code with what you said as the prompt. Output goes to
+# the clipboard, so nothing is typed into the current window.
+[profiles.agent]
+post_process_command = "~/.local/bin/dictation-agent"
+post_process_timeout_ms = 5000
+output_mode = "clipboard"
+
+# Meta+Ctrl+Z: Claude Haiku tidies grammar and filler before typing (~1.5 s).
+# On failure or timeout the raw transcription is typed.
+[profiles.clean]
+post_process_command = "~/.local/bin/dictation-clean"
+post_process_timeout_ms = 20000

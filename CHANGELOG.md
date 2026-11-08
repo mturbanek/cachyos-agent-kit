@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 — 2026-11-08
+- Dictation: `Meta+Ctrl+Z` has Claude Haiku tidy the text before typing
+  (`dictation-clean`), `Meta+Alt+Z` opens Claude Code with the spoken prompt
+  (`dictation-agent`), `Meta+Shift+Z` cancels.
+- Say "submit" to press Enter; silent recordings are dropped (energy VAD);
+  word replacements; on-screen mic overlay (voxtype-osd, verified like the
+  main binary) replaces the recording notification.
+- The installer upgrades a config it wrote earlier, keeping a backup.
+
 ## 1.4.0 — 2026-11-08
 - Optional local dictation: `dictation/install.sh` installs Voxtype (Whisper
   large-v3-turbo on Vulkan) with GPG and SHA-256 verification, a KDE-friendly

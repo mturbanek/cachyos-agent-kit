@@ -5,7 +5,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **One-key agent:** `Meta+`` opens Claude Code in its own terminal window, in `~/work`, in auto permission mode.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
-- **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` starts and stops it, and the text is typed wherever the cursor is.
+- **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
@@ -77,17 +77,29 @@ A clean update that upgraded something gets a low-priority notification. A clean
 ## Dictation (optional)
 
 ```sh
-dictation/install.sh                        # binds Meta+Z
-DICTATION_SHORTCUT='Pause' dictation/install.sh
+dictation/install.sh        # safe to re-run; upgrades its own config (keeps a .bak)
 ```
 
+| Key | Does | Override with |
+|---|---|---|
+| `Meta+Z` | type what you say at the cursor | `DICTATION_SHORTCUT` |
+| `Meta+Ctrl+Z` | same, but Claude Haiku tidies grammar and filler first (~1.5 s) | `DICTATION_CLEAN_SHORTCUT` |
+| `Meta+Alt+Z` | open Claude Code with what you said as the prompt | `DICTATION_AGENT_SHORTCUT` |
+| `Meta+Shift+Z` | throw the current recording away | `DICTATION_CANCEL_SHORTCUT` |
+
 What the installer does:
-- Installs `ydotool` and `wl-clipboard` with sudo, the only root step.
-- Downloads Voxtype's Vulkan build and checks its GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
+- Installs `ydotool`, `wl-clipboard` and `gtk4-layer-shell` with sudo, the only root step.
+- Downloads Voxtype's Vulkan build and its on-screen overlay, and checks each one's GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
 - Writes `~/.config/voxtype/config.toml` (only if missing) and downloads whisper `large-v3-turbo` (~1.6 GB).
 - Enables `ydotool` and `voxtype` user services and binds the shortcut.
 
-**Using it:** press the key, speak, press it again. Recording is a toggle because KWin shortcuts don't report key releases. A beep plus a notification that stays on screen means the mic is live. Music and videos pause while you talk.
+**Using it:** press the key, speak, press it again. Recording is a toggle because KWin shortcuts don't report key releases. A beep and an on-screen mic meter mean the mic is live. Music and videos pause while you talk.
+
+- **Say "submit"** at the end to press Enter after the text is typed (handy for chat boxes and Claude prompts).
+- **Silence is dropped:** a recording with no speech is discarded instead of letting Whisper invent text.
+- **Word fixes:** add words Whisper keeps getting wrong to `replacements` under `[text]` in the config.
+- **Claude cleanup** (`Meta+Ctrl+Z`) runs `claude -p` with Haiku, no tools, no MCP servers and no saved session. It's told the text is dictation, never a message, so it won't answer a question you dictate. If it fails or takes longer than 15 s, the raw text is typed. It uses your Claude plan.
+- **Voice prompt** (`Meta+Alt+Z`) leaves the text on the clipboard too, so nothing is typed into the window you were in.
 
 **Typing:** KWin doesn't implement the virtual-keyboard protocol, so `wtype` can't type there. `ydotool` types through `/dev/uinput`, which logind already lets the active desktop user open (uaccess), so you don't need to join the `input` group. If typing fails, the text goes to the clipboard instead.
 
@@ -119,7 +131,8 @@ Dictation:
 
 ```sh
 systemctl --user disable --now voxtype ydotool
-rm ~/.local/bin/voxtype ~/.config/systemd/user/voxtype.service ~/.local/share/applications/dictation-toggle.desktop
+rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-gtk4,dictation-agent,dictation-clean} ~/.config/systemd/user/voxtype.service \
+   ~/.local/share/applications/dictation-{toggle,clean,agent,cancel}.desktop
 rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and models
 ```
 
