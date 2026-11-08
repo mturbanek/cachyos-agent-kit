@@ -4,6 +4,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 
 - **One-key agent:** `Meta+`` opens Claude Code in its own terminal window, in `~/work`, in auto permission mode.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
+- **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
@@ -39,6 +40,8 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 | `AGENT_PERMISSION_MODE` | `auto` | agent-launch |
 | `AGENT_SHORTCUT` | ``Meta+` `` | install.sh |
 | `AGENT_ASK_SHORTCUT` | ``Meta+Ctrl+` `` | install.sh |
+| `OCR_SHORTCUT` | `Meta+Shift+T` | install.sh |
+| `OCR_LANGS` | `eng` | ocr-region (e.g. `eng+deu`; needs `tesseract-data-<lang>`) |
 
 ## Usage widget
 
@@ -55,6 +58,12 @@ This endpoint is undocumented and may change.
 In Dolphin, right-click files or folders → **Ask Claude about this**. From a shell: `agent-ask` or `agent-ask --files <paths>`.
 
 The preview shows exactly what will be sent, so check it before you ask if you might have copied a password.
+
+## Copy text from screen
+
+`Meta+Shift+T` opens Spectacle's region selector. Drag a box (Esc cancels) and the text in it goes to the clipboard. A notification shows the first lines, with **Ask Claude** to open `agent-ask` on it. `ocr-region --stdout` prints the text instead.
+
+Before OCR, the image is converted to grayscale, inverted if it's light text on dark (tesseract reads dark text on light much better), and doubled in size if the selection is small. Spacing is preserved, so columns and code keep their alignment. Needs `tesseract`, `tesseract-data-eng` and `wl-clipboard`; the image prep uses `python-pillow` if it's installed.
 
 ## Update check
 
@@ -122,8 +131,8 @@ Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 ```sh
 systemctl --user disable --now crash-watch update-watch.path
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,agent-ask,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
-   ~/.local/share/applications/{claude-agent,claude-ask}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
+rm ~/.local/bin/{agent-launch,agent-ask,ocr-region,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
+   ~/.local/share/applications/{claude-agent,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
    ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
    ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
 rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
@@ -140,4 +149,4 @@ rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge
 rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and models
 ```
 
-To free the shortcuts, remove them in System Settings → Keyboard → Shortcuts → Claude Code and Ask Claude.
+To free the shortcuts, remove them in System Settings → Keyboard → Shortcuts → Claude Code, Ask Claude and Copy Text from Screen.

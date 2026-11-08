@@ -1,0 +1,55 @@
+#!/bin/bash
+# Copy the text in a screen region to the clipboard (OCR).
+# Drag a box with Spectacle's region selector; Esc cancels. The text goes to
+# the clipboard, and a notification shows the start of it, with "Ask Claude"
+# to open agent-ask about it.
+#
+# usage: ocr-region [--stdout]     --stdout prints the text instead
+#
+# Needs spectacle, tesseract (+ tesseract-data-<lang>) and wl-clipboard.
+# Languages: OCR_LANGS=eng+deu (default eng). python-pillow, if present,
+# preps the image: grayscale, light-on-dark inverted, small regions upscaled.
+
+set -u
+dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ocr-region.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+shot=$dir/region.png
+
+spectacle --region --background --nonotify --output "$shot" >/dev/null 2>&1
+[ -s "$shot" ] || exit 0   # cancelled
+
+python3 - "$shot" <<'EOF' 2>/dev/null
+import sys
+from PIL import Image, ImageOps, ImageStat
+path = sys.argv[1]
+im = Image.open(path).convert("L")
+if ImageStat.Stat(im).mean[0] < 128:      # dark theme: tesseract prefers dark text on light
+    im = ImageOps.invert(im)
+if im.height < 400:                       # small text reads better bigger
+    im = im.resize((im.width * 2, im.height * 2), Image.LANCZOS)
+im.save(path)
+EOF
+
+text=$(tesseract "$shot" stdout -l "${OCR_LANGS:-eng}" --oem 1 --psm 6 \
+    -c preserve_interword_spaces=1 2>/dev/null |
+    sed -e 's/[[:space:]]*$//' -e 's/—-/--/g' | cat -s)   # OCR often reads "--" as "—-"
+text=$(printf '%s' "$text" | sed -e '/./,$!d')   # drop leading blank lines
+
+if [ -z "${text//[[:space:]]/}" ]; then
+    notify-send -a "Copy text" -i dialog-warning "No text found" "Try a larger or sharper region."
+    exit 1
+fi
+
+if [ "${1:-}" = --stdout ]; then
+    printf '%s\n' "$text"
+    exit 0
+fi
+
+printf '%s' "$text" | wl-copy
+lines=$(printf '%s\n' "$text" | wc -l)
+preview=$(printf '%s\n' "$text" | head -4 | cut -c1-90)
+(( lines > 4 )) && preview+=$'\n…'
+
+choice=$(notify-send -a "Copy text" -i edit-copy --action=ask="Ask Claude" --wait \
+    "Copied $lines line(s) of text" "$preview")
+[ "$choice" = ask ] && exec "$HOME/.local/bin/agent-ask"

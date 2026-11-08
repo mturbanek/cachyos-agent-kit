@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 — 2026-11-08
+- Copy text from screen: `Meta+Shift+T` (`ocr-region`) OCRs a selected region
+  to the clipboard via Spectacle + tesseract, with dark-theme image prep and an
+  "Ask Claude" action on the notification.
+
 ## 1.6.0 — 2026-11-08
 - Dictation overlay redesigned: a frameless frosted-glass orb (Quickshell
   frontend) with an accent ring that swells with your voice, an inner

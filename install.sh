@@ -8,6 +8,7 @@ BIN=$HOME/.local/bin
 SKILLS=$HOME/.claude/skills
 SHORTCUT=${AGENT_SHORTCUT:-Meta+\`}
 ASK_SHORTCUT=${AGENT_ASK_SHORTCUT:-Meta+Ctrl+\`}
+OCR_SHORTCUT=${OCR_SHORTCUT:-Meta+Shift+T}
 
 for dep in claude jq notify-send python3 coredumpctl systemd-run; do
     command -v "$dep" >/dev/null || { echo "missing dependency: $dep" >&2; exit 1; }
@@ -19,8 +20,8 @@ mkdir -p "$BIN" "$SKILLS" "$HOME/.agents/skills" \
     "$HOME/.local/share/kio/servicemenus"
 
 install -m755 bin/agent-launch bin/agent-ask bin/crash-watch bin/crash-mute bin/firefox-crash-info \
-    bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch "$BIN/"
-for d in claude-agent claude-ask; do
+    bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch bin/ocr-region "$BIN/"
+for d in claude-agent claude-ask ocr-region; do
     sed "s|@BIN@|$BIN|" applications/$d.desktop >"$HOME/.local/share/applications/$d.desktop"
 done
 # Plasma 6 only loads service menus that are executable.
@@ -56,6 +57,7 @@ systemctl --user enable --now update-watch.path
 
 "$BIN/agent-shortcut" "$SHORTCUT"
 "$BIN/agent-shortcut" "$ASK_SHORTCUT" claude-ask.desktop "Ask Claude"
+"$BIN/agent-shortcut" "$OCR_SHORTCUT" ocr-region.desktop "Copy Text from Screen"
 
 # Usage widget: add it to a panel via "Add Widgets…" → "Claude Usage".
 kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 ||
@@ -63,4 +65,6 @@ kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 ||
 
 echo "Installed. Open a new fish shell for the cx/cxc/cxa abbreviations."
 command -v wl-paste >/dev/null ||
-    echo "Optional: install wl-clipboard so Ask Claude can take clipboard images."
+    echo "Optional: install wl-clipboard so Ask Claude can take clipboard images (needed for Copy Text)."
+command -v tesseract >/dev/null ||
+    echo "Optional: install tesseract and tesseract-data-eng for Copy Text from Screen ($OCR_SHORTCUT)."
