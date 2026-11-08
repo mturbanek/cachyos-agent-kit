@@ -1,0 +1,10 @@
+# Lines of /var/log/pacman.log that update-check should not report.
+# One extended regex (grep -E) per line. install.sh never overwrites this file;
+# /review-update adds to it when you confirm a message is harmless.
+
+# mkinitcpio: firmware for hardware this machine doesn't have
+Possibly missing firmware for module
+# systemd-sysctl hook runs where this sysctl isn't visible; the value is applied at boot
+Couldn't write '[0-9]+' to 'net/core/netdev_max_backlog'
+# Installer-era lines from the CachyOS live ISO
+/tmp/calamares-root-

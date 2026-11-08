@@ -1,0 +1,209 @@
+#!/bin/bash
+# Check what the last package update left behind: initramfs and boot files
+# rebuilt for every updated kernel, errors and unexpected warnings from
+# scriptlets and hooks, new .pacnew files, packages needing a rebuild, and
+# whether a reboot is due. Writes a report and offers a Claude review.
+#
+# usage: update-check            check pacman.log lines not yet checked
+#        update-check --last     re-check the last update that changed packages
+#        update-check --init     mark the whole log as checked (used by install.sh)
+#
+# update-watch runs this whenever pacman releases its lock, however the update
+# was started (arch-update, pacman, paru, Octopi...). No root needed.
+
+set -u
+
+LOG=${UPDATE_CHECK_LOG:-/var/log/pacman.log}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/agent-kit
+OFFSET_FILE=$STATE/update-check.offset
+REPORTS=$STATE/updates
+NOISE=$CONF/update-noise
+HOOKS=$CONF/hooks/post-update.d
+KEEP_REPORTS=30
+
+mkdir -p "$STATE" "$REPORTS"
+size=$(stat -c %s "$LOG")
+
+offer() {   # offer <report> <status> <title> <body>
+    local report=$1 status=$2 title=$3 body=$4 icon urgency choice
+    case $status in
+        problem)   icon=dialog-error;       urgency=critical ;;
+        attention) icon=dialog-warning;     urgency=normal ;;
+        *)         icon=system-software-update; urgency=low ;;
+    esac
+    choice=$(notify-send -a "Update check" -i "$icon" -u "$urgency" \
+        --action=review="Review with Claude" --action=report="Show report" --wait \
+        "$title" "$body")
+    case $choice in
+        review) agent-launch "/review-update $report" ;;
+        report) xdg-open "$report" ;;
+    esac
+}
+
+case ${1:-} in
+    --offer) shift; offer "$@"; exit ;;
+    --init)  echo "$size" >"$OFFSET_FILE"; exit 0 ;;
+    --last)
+        # From the pacman command that made the last package change, to the end.
+        last_change=$(grep -bE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ' "$LOG" |
+            tail -1 | cut -d: -f1)
+        [ -n "$last_change" ] || { echo "No package changes in $LOG." >&2; exit 1; }
+        start=$(head -c "$last_change" "$LOG" | grep -b "\[PACMAN\] Running '" | tail -1 | cut -d: -f1)
+        start=${start:-$last_change}
+        ;;
+    "") start=$(cat "$OFFSET_FILE" 2>/dev/null || echo 0)
+        [[ $start =~ ^[0-9]+$ ]] && (( start <= size )) || start=0   # rotated or corrupt
+        ;;
+    *)  sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac
+
+chunk=$(mktemp)
+patterns=$(mktemp)
+trap 'rm -f "$chunk" "$patterns"' EXIT
+
+# Strip colour codes; hooks such as limine-mkinitcpio print them.
+tail -c +$((start + 1)) "$LOG" | head -c $((size - start)) | sed 's/\x1b\[[0-9;]*m//g' >"$chunk"
+[ "${1:-}" = --last ] || echo "$size" >"$OFFSET_FILE"
+
+changes=$(grep -cE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ' "$chunk")
+(( changes > 0 )) || exit 0   # a sync, a no-op -Syu, or a query: nothing to check
+
+grep -vE '^[[:space:]]*(#|$)' "$NOISE" 2>/dev/null >"$patterns"
+denoise() { if [ -s "$patterns" ]; then grep -vE -f "$patterns"; else cat; fi; }
+
+errors=() boot_errors=() warnings=() infos=()
+
+# Package lines and hook names can contain "error" (libgpg-error), so only
+# messages are searched.
+messages=$(grep -E '\[(ALPM|ALPM-SCRIPTLET|PACMAN)\] ' "$chunk" |
+    grep -vE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled|running|transaction) ' |
+    grep -vE "\[PACMAN\] (Running|synchronizing|starting)" | denoise)
+
+while IFS= read -r l; do
+    [ -n "$l" ] && errors+=("$(sed -E 's/^(\[[^]]*\] ){1,2} *//' <<<"$l")")
+done < <(grep -iE '(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)' <<<"$messages")
+
+while IFS= read -r l; do
+    [ -n "$l" ] && warnings+=("$(sed -E 's/^(\[[^]]*\] ){1,2} *//' <<<"$l")")
+done < <(grep -iE 'warning' <<<"$messages" | grep -vE 'installed as .*\.pacnew|saved as .*\.pacsave')
+
+# Every updated kernel must have had its initramfs built successfully and,
+# with limine-mkinitcpio-hook, its kernel and initramfs copied to /boot.
+mapfile -t kernels < <(pacman -Qoq /usr/lib/modules/*/vmlinuz 2>/dev/null | sort -u)
+limine_hook=false
+pacman -Q limine-mkinitcpio-hook >/dev/null 2>&1 && limine_hook=true
+updated_kernels=()
+for k in "${kernels[@]}"; do
+    grep -qE "\[ALPM\] (upgraded|installed|downgraded|reinstalled) $k " "$chunk" && updated_kernels+=("$k")
+done
+builds=$(grep -c 'Building initramfs for\|Building image from preset' "$chunk")
+built_ok=$(grep -c 'Image generation successful\|Initcpio image generation successful' "$chunk")
+if (( built_ok < builds )); then
+    boot_errors+=("Initramfs: $builds build(s) started but only $built_ok reported success.")
+fi
+for k in "${updated_kernels[@]}"; do
+    if $limine_hook; then
+        grep -qE "Building initramfs for $k \(" "$chunk" ||
+            boot_errors+=("$k was updated but no initramfs was built for it.")
+        grep -qE "Copied: .* -> /boot/.*/$k/vmlinuz" "$chunk" ||
+            boot_errors+=("$k was updated but its kernel was not copied to /boot.")
+    elif (( builds == 0 )); then
+        boot_errors+=("$k was updated but no initramfs was built.")
+    fi
+done
+
+errors=("${boot_errors[@]}" "${errors[@]}")
+
+# Configuration files the update could not replace. Only ones still on disk.
+pacnew=()
+while IFS= read -r f; do
+    [ -e "$f" ] && pacnew+=("$f")
+done < <(grep -oE '(installed|saved) as [^ ]+\.(pacnew|pacsave)' "$chunk" | awk '{print $3}' | sort -u)
+for f in "${pacnew[@]}"; do warnings+=("New config file to merge: $f"); done
+
+# rebuild-detector lists AUR/foreign packages linked against changed libraries.
+rebuild=$(awk '/running .rebuild-detector.hook/{on=1; next} on && /\[ALPM\] /{on=0} on' "$chunk" |
+    sed 's/^.*\[ALPM-SCRIPTLET\] *//' | grep -v '^$')
+[ -n "$rebuild" ] && warnings+=("Packages that may need a rebuild: $(tr '\n' ' ' <<<"$rebuild")")
+
+reboot=false
+# Only a recommendation logged since this boot counts; --last can reach back
+# past a reboot that already happened.
+booted=$(date -d "$(uptime -s)" +%s)
+recommended=$(grep 'Reboot is recommended' "$chunk" | tail -1 | grep -oE '^\[[^]]+\]' | tr -d '[]')
+if { [ -n "$recommended" ] && (( $(date -d "$recommended" +%s) > booted )); } ||
+    [ ! -d "/usr/lib/modules/$(uname -r)" ]; then
+    reboot=true
+    infos+=("Reboot recommended: core packages changed (running kernel $(uname -r)).")
+fi
+
+orphans=$(pacman -Qtdq 2>/dev/null | wc -l)
+(( orphans > 0 )) && infos+=("$orphans orphaned package(s): pacman -Qtdq")
+
+used=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+(( used >= 90 )) && warnings+=("Root filesystem is ${used}% full.")
+
+if (( ${#errors[@]} )); then status=problem
+elif (( ${#warnings[@]} )); then status=attention
+else status=ok
+fi
+
+upgraded=$(grep -c '\[ALPM\] upgraded ' "$chunk")
+stamp=$(date +%Y%m%d-%H%M%S)
+report=$REPORTS/$stamp-$$.md
+{
+    echo "# Update check $(date '+%F %T')"
+    echo
+    echo "- Status: **$status**"
+    echo "- Package changes: $changes ($upgraded upgraded)"
+    echo "- Kernels updated: ${updated_kernels[*]:-none}"
+    echo "- Reboot recommended: $reboot"
+    echo "- Log: $LOG, bytes $start–$size"
+    echo
+    list() { local h=$1; shift; (( $# )) || return 0; echo "## $h"; printf -- '- %s\n' "$@"; echo; }
+    list Errors "${errors[@]}"
+    list Warnings "${warnings[@]}"
+    list Info "${infos[@]}"
+    echo "## Package changes"
+    grep -oE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) .*' "$chunk" | sed 's/^\[ALPM\] /- /'
+    echo
+    echo "## Log"
+    echo '```'
+    grep -v -- '-> Running build hook' "$chunk"
+    echo '```'
+} >"$report"
+ls -1t "$REPORTS"/*.md 2>/dev/null | tail -n +$((KEEP_REPORTS + 1)) | xargs -r rm -f
+
+for hook in "$HOOKS"/*; do
+    [ -x "$hook" ] && UPDATE_STATUS=$status "$hook" "$report"
+done
+
+case $status in
+    problem)   title="Update finished with problems"
+               body="${errors[0]}"; (( ${#errors[@]} > 1 )) && body+=" (+$(( ${#errors[@]} - 1 )) more)" ;;
+    attention) title="Update finished: needs a look"
+               body="${warnings[0]}"; (( ${#warnings[@]} > 1 )) && body+=" (+$(( ${#warnings[@]} - 1 )) more)" ;;
+    *)         title="Update finished cleanly"; body="$changes package change(s)." ;;
+esac
+if (( ${#boot_errors[@]} )); then
+    body+=$'\n'"Don't reboot until this is fixed."
+elif $reboot; then
+    body+=$'\n'"Reboot recommended."
+fi
+
+if [ -t 1 ]; then
+    echo "$title"
+    echo "$body"
+    echo "Report: $report"
+    exit 0
+fi
+echo "$status: $changes change(s), report $report"
+
+# A clean install of a single package isn't worth a popup.
+[ "$status" = ok ] && ! $reboot && (( upgraded == 0 )) && exit 0
+
+# The notification waits for a click, so it runs as its own unit: otherwise
+# update-watch.service stays active and misses the next pacman run.
+systemd-run --user --collect --quiet --unit="update-check-offer-$stamp" \
+    "$0" --offer "$report" "$status" "$title" "$body"

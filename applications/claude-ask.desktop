@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ask Claude
+Comment=Ask Claude Code about the clipboard
+Exec=@BIN@/agent-ask
+Icon=edit-paste
+Terminal=false
+Categories=Development;
+StartupWMClass=agent

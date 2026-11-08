@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+Actions=askClaude
+
+[Desktop Action askClaude]
+Name=Ask Claude about this
+Icon=utilities-terminal
+Exec=@BIN@/agent-ask --files %F

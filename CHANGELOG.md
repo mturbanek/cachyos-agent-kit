@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 — 2026-11-08
+- Update check: `update-watch.path` notices every pacman run, holds off idle
+  sleep while it runs, and then `update-check` verifies initramfs and boot files
+  for updated kernels, and reports scriptlet errors, unexpected warnings,
+  `.pacnew` files, pending rebuilds and reboot needs. A notification offers
+  **Review with Claude** (new `/review-update` skill). Known-harmless messages
+  go in `~/.config/agent-kit/update-noise`; `post-update.d` hooks run after each check.
+- Ask Claude: `Meta+Ctrl+`` (`agent-ask`) asks about the clipboard (text or an
+  image), and Dolphin gains **Ask Claude about this** for files and folders.
+- `agent-shortcut` can bind any launcher: `agent-shortcut KEY DESKTOP_ID NAME`.
+
 ## 1.2.1 — 2026-11-07
 - Claude Usage widget fits vertical panels: the icon stacks above the
   percentage, which shrinks to the panel width instead of overflowing it.

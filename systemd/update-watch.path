@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for pacman transactions (agent-kit update check)
+
+[Path]
+PathExists=/var/lib/pacman/db.lck
+
+[Install]
+WantedBy=default.target

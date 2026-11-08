@@ -3,6 +3,8 @@
 Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
 
 - **One-key agent:** `Meta+`` opens Claude Code in its own terminal window, in `~/work`, in auto permission mode.
+- **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
+- **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
@@ -21,6 +23,8 @@ No root needed. The installer:
 - enables the `crash-watch` user service
 - binds the shortcut through kglobalaccel over D-Bus. Any action that already uses the key loses only that key; for example, KWin's "Walk Through Windows of Current Application" keeps `Alt+``.
 
+Optional: wl-clipboard, so Ask Claude can take clipboard images (text works without it, through Klipper).
+
 Requires: claude, Plasma 6, kitty (or set `AGENT_TERMINAL`), jq, libnotify ≥ 0.8 (`notify-send --action`), python-dbus, systemd-coredump.
 
 Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. The installer never overwrites it.
@@ -33,6 +37,7 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 | `AGENT_TERMINAL` | `kitty` | agent-launch (must accept `--class`/`--title`) |
 | `AGENT_PERMISSION_MODE` | `auto` | agent-launch |
 | `AGENT_SHORTCUT` | ``Meta+` `` | install.sh |
+| `AGENT_ASK_SHORTCUT` | ``Meta+Ctrl+` `` | install.sh |
 
 ## Usage widget
 
@@ -41,6 +46,32 @@ After installing, right-click the panel → **Add Widgets…** → **Claude Usag
 The data comes from `claude-usage`, which calls Anthropic's OAuth usage endpoint with Claude Code's own login (`~/.claude/.credentials.json`) at most every 2 minutes; the widget polls every 5. It **never refreshes the token**, because that rotates the stored login and could sign Claude Code out. If the login has expired, the widget shows the last numbers plus a note until you next use Claude Code. Run `claude-usage --force | jq` to see the raw summary.
 
 This endpoint is undocumented and may change.
+
+## Ask Claude
+
+`Meta+Ctrl+`` opens a terminal that previews your clipboard and asks for a question. Press Enter on an empty line for "Explain this." The window then becomes the Claude session. Long text (over 4000 characters) and images go to `~/.cache/agent-kit/ask/` and Claude is given the path. The last 20 are kept.
+
+In Dolphin, right-click files or folders → **Ask Claude about this**. From a shell: `agent-ask` or `agent-ask --files <paths>`.
+
+The preview shows exactly what will be sent, so check it before you ask if you might have copied a password.
+
+## Update check
+
+`update-watch.path` notices when pacman takes its lock, however the update was started (arch-update, pacman, paru, Octopi). While pacman runs, Plasma won't idle the machine to sleep. Choosing Sleep yourself still works, because logind won't let a user service block that without a password. When pacman finishes, `update-check` reads that update's section of `/var/log/pacman.log` and writes a report to `~/.local/state/agent-kit/updates/`:
+
+- **Problems** (critical notification): an initramfs build that didn't report success, an updated kernel that wasn't copied to `/boot` (limine-mkinitcpio-hook), or error lines from scriptlets and hooks such as DKMS. The notification says not to reboot.
+- **Needs a look**: unexpected warnings, new `.pacnew`/`.pacsave` files, packages rebuild-detector flags, root filesystem over 90% full.
+- **Info**: reboot recommended (only if it hasn't happened since), orphaned packages.
+
+A clean update that upgraded something gets a low-priority notification. A clean install of new packages gets none. **Review with Claude** runs `/review-update`, which checks the findings against the log and the live system, says whether it's safe to reboot, and helps merge `.pacnew` files. It never runs sudo itself.
+
+- Re-check the last update: `update-check --last`
+- Hide a harmless message: add a regex to `~/.config/agent-kit/update-noise`. `/review-update` offers to do this.
+- Run your own steps afterwards: executables in `~/.config/agent-kit/hooks/post-update.d/` are run with the report path, with `UPDATE_STATUS` set to `ok`, `attention` or `problem`.
+- History: `journalctl --user -u update-watch`
+- Turn off: `systemctl --user disable --now update-watch.path`
+
+`/boot` is root-only, so the boot check relies on what the hooks logged rather than inspecting the files.
 
 ## Crash notifications
 
@@ -53,12 +84,13 @@ This endpoint is undocumented and may change.
 ## Uninstall
 
 ```sh
-systemctl --user disable --now crash-watch
+systemctl --user disable --now crash-watch update-watch.path
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage} \
-   ~/.local/share/applications/claude-agent.desktop ~/.config/fish/conf.d/agent.fish \
-   ~/.config/systemd/user/crash-watch.service ~/.agents/skills/{diagnose-crash,cachyos-system}
-rm -r ~/.claude/skills/diagnose-crash
+rm ~/.local/bin/{agent-launch,agent-ask,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
+   ~/.local/share/applications/{claude-agent,claude-ask}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
+   ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
+   ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
+rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
 ```
 
-To free the shortcut, remove it in System Settings → Keyboard → Shortcuts → Claude Code.
+To free the shortcuts, remove them in System Settings → Keyboard → Shortcuts → Claude Code and Ask Claude.

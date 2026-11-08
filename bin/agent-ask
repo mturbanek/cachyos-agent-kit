@@ -1,0 +1,77 @@
+#!/bin/bash
+# Ask Claude Code about what's on the clipboard (text or an image), or about
+# files. Opens a terminal that previews what will be sent, asks for the
+# question, then becomes the Claude session.
+#
+# usage: agent-ask                   about the clipboard
+#        agent-ask --files PATH...   about files or folders (Dolphin menu)
+#
+# Clipboard images need wl-clipboard; text works through Klipper without it.
+
+set -u
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit/ask
+INLINE_MAX=4000   # characters; longer clipboard text is passed as a file
+KEEP=20
+
+if [ "${1:-}" != --tty ]; then
+    cd "${AGENT_WORKDIR:-$HOME/work}" 2>/dev/null || cd "$HOME"
+    exec "${AGENT_TERMINAL:-kitty}" --class agent --title "Ask Claude" "$0" --tty "$@"
+fi
+shift
+
+dim=$'\e[2m' bold=$'\e[1m' off=$'\e[0m'
+mkdir -p "$CACHE"
+ls -1t "$CACHE"/* 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+stamp=$(date +%Y%m%d-%H%M%S)
+
+files=() text="" image="" textfile=""
+if [ "${1:-}" = --files ]; then
+    shift
+    for f in "$@"; do files+=("$(realpath -- "$f")"); done
+elif command -v wl-paste >/dev/null; then
+    types=$(wl-paste --list-types 2>/dev/null)
+    if grep -q '^image/png$' <<<"$types"; then
+        image=$CACHE/clip-$stamp.png
+        wl-paste --type image/png >"$image"
+    elif grep -qE '^(text/plain|UTF8_STRING|TEXT)' <<<"$types"; then
+        text=$(wl-paste --no-newline 2>/dev/null)
+    fi
+else
+    text=$(qdbus6 org.kde.klipper /klipper org.kde.klipper.klipper.getClipboardContents 2>/dev/null)
+fi
+
+echo "${bold}Ask Claude${off}"
+if (( ${#files[@]} )); then
+    echo "About:"; printf '  %s\n' "${files[@]}"
+elif [ -n "$image" ]; then
+    echo "About the image on your clipboard ($(du -h "$image" | cut -f1))."
+elif [ -n "$text" ]; then
+    lines=$(printf '%s\n' "$text" | wc -l)
+    echo "About your clipboard (${#text} characters, $lines lines):"
+    printf '%s\n' "$text" | head -8 | sed -E "s/^(.{117}).+/\1…/" | sed "s/^/  ${dim}│${off} ${dim}/; s/\$/${off}/"
+    (( lines > 8 )) && echo "  ${dim}│ …${off}"
+else
+    echo "${dim}(clipboard is empty: this is a plain question)${off}"
+fi
+echo
+read -r -e -p "${bold}›${off} " question || exit 0
+[ -n "$question" ] || question="Explain this."
+
+prompt=$question
+if (( ${#files[@]} )); then
+    prompt+=$'\n\nFiles:'
+    for f in "${files[@]}"; do prompt+=$'\n'"- $f"; done
+elif [ -n "$image" ]; then
+    prompt+=$'\n\n'"The image from my clipboard is saved at $image"
+elif [ -n "$text" ]; then
+    if (( ${#text} > INLINE_MAX )); then
+        textfile=$CACHE/clip-$stamp.txt
+        printf '%s\n' "$text" >"$textfile"
+        prompt+=$'\n\n'"My clipboard text ($lines lines) is saved at $textfile"
+    else
+        fence='```'; [[ $text == *'```'* ]] && fence='~~~~'
+        prompt+=$'\n\nFrom my clipboard:\n'"$fence"$'\n'"$text"$'\n'"$fence"
+    fi
+fi
+
+exec claude --permission-mode "${AGENT_PERMISSION_MODE:-auto}" "$prompt"

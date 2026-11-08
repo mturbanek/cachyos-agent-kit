@@ -1,0 +1,42 @@
+#!/bin/bash
+# Started by update-watch.path whenever pacman takes its database lock.
+# Keeps Plasma from idling the machine to sleep until pacman lets go, then
+# runs update-check on what the transaction logged.
+#
+# The inhibitor only stops *automatic* sleep. Choosing Sleep yourself still
+# works: logind won't let a user service block that without a password.
+
+set -u
+LOCK=${UPDATE_WATCH_LOCK:-/var/lib/pacman/db.lck}
+STALE_AFTER=${UPDATE_WATCH_STALE:-120}  # seconds with the lock present but no package manager running
+# kde-inhibit always exits 0, so --wait reports a stale lock through a file.
+STALE_MARK=${XDG_RUNTIME_DIR:-/tmp}/agent-kit-stale-lock
+
+if [ "${1:-}" = --wait ]; then
+    idle=0
+    while [ -e "$LOCK" ]; do
+        if pgrep -x 'pacman|pamac-daemon|octopi-helper' >/dev/null; then idle=0; else idle=$((idle + 2)); fi
+        (( idle >= STALE_AFTER )) && { touch "$STALE_MARK"; exit 0; }
+        sleep 2
+    done
+    exit 0
+fi
+
+rm -f "$STALE_MARK"
+if command -v kde-inhibit >/dev/null; then
+    kde-inhibit --power "$0" --wait
+else
+    "$0" --wait
+fi
+
+if [ -e "$STALE_MARK" ]; then
+    rm -f "$STALE_MARK"
+    systemd-run --user --collect --quiet --unit="update-check-stale-$(date +%s)" \
+        notify-send -a "Update check" -i dialog-warning -u critical \
+        "Pacman lock left behind" \
+        "$LOCK exists but no package manager is running. Updates will fail until it's removed. If nothing is updating: sudo rm $LOCK"
+    # Wait it out without the inhibitor, so the path unit doesn't retrigger.
+    while [ -e "$LOCK" ]; do sleep 10; done
+fi
+
+exec update-check

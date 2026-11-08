@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Bind a global KDE shortcut to claude-agent.desktop, the same way System Settings does.
+"""Bind a global KDE shortcut to a launcher, the same way System Settings does.
 
-usage: agent-shortcut [KEY]    KEY defaults to Meta+`  (Meta+QuoteLeft)
+usage: agent-shortcut [KEY] [DESKTOP_ID NAME]
+       KEY defaults to Meta+`  (Meta+QuoteLeft), the launcher to claude-agent.desktop.
+       e.g. agent-shortcut 'Meta+Ctrl+`' claude-ask.desktop 'Ask Claude'
 
 Any other action that owns KEY gives it up but keeps the rest of its keys,
 e.g. KWin's "Walk Through Windows of Current Application" keeps Alt+`.
@@ -12,7 +14,6 @@ import dbus
 
 MODS = {"meta": 0x10000000, "ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000}
 KEYS = {"`": 0x60, "quoteleft": 0x60, "space": 0x20, "return": 0x01000004}
-LAUNCH = ["claude-agent.desktop", "_launch", "Claude Code", "Launch Claude Code"]
 SET_PRESENT, NO_AUTOLOADING = 2, 4  # KGlobalAccel::SetShortcutFlag
 
 
@@ -30,6 +31,8 @@ def seq(code):
 
 def main():
     spec = sys.argv[1] if len(sys.argv) > 1 else "Meta+`"
+    desktop, name = (sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else ("claude-agent.desktop", "Claude Code")
+    LAUNCH = [desktop, "_launch", name, f"Launch {name}"]
     code = parse(spec)
     kga = dbus.Interface(
         dbus.SessionBus().get_object("org.kde.kglobalaccel", "/kglobalaccel"),
@@ -49,7 +52,7 @@ def main():
     kga.doRegister(LAUNCH)
     kga.setShortcutKeys(LAUNCH, dbus.Array([seq(code)], signature="(ai)"),
                         dbus.UInt32(SET_PRESENT | NO_AUTOLOADING))
-    print(f"{spec} -> Claude Code")
+    print(f"{spec} -> {name}")
 
 
 if __name__ == "__main__":

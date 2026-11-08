@@ -1,0 +1,6 @@
+[Unit]
+Description=Hold off idle sleep during a pacman transaction, then check it
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/update-watch
