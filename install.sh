@@ -57,6 +57,9 @@ systemctl --user restart crash-watch.service
 [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit/update-check.offset" ] || "$BIN/update-check" --init
 systemctl --user enable --now update-watch.path
 
+# KDE must know new launchers before their keys are pressed, or kglobalaccel
+# fails to start them and drops the binding.
+kbuildsycoca6 >/dev/null 2>&1 || true
 "$BIN/agent-shortcut" "$NEW_SHORTCUT" claude-agent.desktop "Claude Code"
 "$BIN/agent-shortcut" "$SHORTCUT" claude-focus.desktop "Claude Code (focus)"
 "$BIN/agent-shortcut" "$ASK_SHORTCUT" claude-ask.desktop "Ask Claude"

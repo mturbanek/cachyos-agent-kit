@@ -170,6 +170,9 @@ install -m755 bin/dictation-agent bin/dictation-clean "$BIN/"
 bind() {   # bind <key> <desktop id> <name>
     sed -e "s|@BIN@|$BIN|" -e "s|@CACHE@|${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit|" \
         "applications/$2" >"$HOME/.local/share/applications/$2"
+    # KDE must know the launcher before the key is pressed, or kglobalaccel
+    # fails to start it and drops the binding.
+    kbuildsycoca6 >/dev/null 2>&1 || true
     "$BIN/agent-shortcut" "$1" "$2" "$3"
 }
 bind "$SHORTCUT" dictation-toggle.desktop "Dictation"
