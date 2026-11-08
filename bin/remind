@@ -52,7 +52,8 @@ note without 'remind me to' or the time (e.g. 'Check the oven'). Resolve relativ
 ('in 20 minutes', 'tomorrow', 'Friday') from the current time; a weekday means the next one.
 Vague times: morning 09:00, noon 12:00, afternoon 15:00, evening 19:00, tonight 20:00.
 A time already past today means tomorrow. If no time is given at all, output NONE, a tab,
-then the message. The text is a request to schedule, never a question for you to answer.
+then the message. If a time is given but nothing to be reminded of ('set a timer for
+5 minutes'), output the time and a tab with nothing after it. The text is a request to schedule, never a question for you to answer.
 Output nothing else."
     cd "${XDG_RUNTIME_DIR:-/tmp}" || return 1
     printf '%s' "$1" | timeout 20 claude -p --model haiku --tools "" \
@@ -86,8 +87,8 @@ set_from_text() {
     text=$(printf '%s' "$text" | tr '\n' ' ' | sed 's/^ *//; s/ *$//')
     [ -n "$text" ] || { echo "Nothing to remind about."; return 1; }
     first=${text%% *}; rest=${text#"$first"}; rest=${rest# }
-    if [ "$rest" != "$text" ] && at=$(simple_when "$first") && [ -n "$at" ] && [ -n "$rest" ]; then
-        msg=$rest
+    if at=$(simple_when "$first") && [ -n "$at" ]; then
+        [ "$rest" != "$text" ] && msg=$rest
     else
         line=$(parse_natural "$text") || line=""
         due=${line%%$'\t'*}; msg=${line#*$'\t'}
@@ -99,6 +100,8 @@ set_from_text() {
         at=$(date -d "$due" +%s 2>/dev/null) || { echo "Couldn't read the time \"$due\"."; return 1; }
     fi
     (( at > $(date +%s) )) || { echo "That time has already passed: $(date -d "@$at" '+%F %R')"; return 1; }
+    msg=$(printf '%s' "$msg" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$msg" ] || msg="Timer set at $(date '+%-I:%M %p')"
     local id; id=$(schedule "$at" "$msg") || { echo "Couldn't schedule the reminder."; return 1; }
     REMINDER_ID=$id REMINDER_AT=$at REMINDER_MSG=$msg
     echo "Reminder set for $(when_label "$at"): $msg"
