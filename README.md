@@ -68,11 +68,12 @@ remind 25 check the oven              # in 25 minutes
 remind 1h30m stretch                  # also 90s, 2h
 remind 14:30 call the dentist         # today, or tomorrow if 14:30 has passed
 remind friday at 3pm send the invoice # anything else is read by Claude Haiku
+remind friday check for updates       # a day alone means 9:00 (REMIND_DEFAULT_TIME)
 remind list
 remind cancel <id|all>
 ```
 
-With the dictation add-on, press `Meta+N`, say the reminder ("in twenty minutes check the oven", "tomorrow morning call mom"), and press `Meta+N` again. Nothing is typed: a notification confirms the time and message, with **Cancel**. If no time was said, it tells you instead of guessing.
+With the dictation add-on, press `Meta+N`, say the reminder ("in twenty minutes check the oven", "tomorrow morning call mom"), and press `Meta+N` again. Nothing is typed: a notification confirms the time and message, with **Cancel**. Any mention of when is enough: a day alone ("on Friday", "the 15th") means 9:00 that day, "this weekend" means Saturday, "next week" means Monday, "end of the month" means the last day, and "later" means about three hours from now. A time without a message ("set a timer for five minutes") becomes a timer. Only when nothing says when does it ask you to say it again.
 
 The reminder pops up as a notification that stays on screen, with **Snooze 10 min** and **Done**. Each reminder is a systemd user timer on the wall clock, so one that comes due while the PC is asleep fires right after it wakes. Reminders don't survive a reboot or logout.
 

@@ -5,6 +5,7 @@
 #   remind 1h30m stretch                 in 1 h 30 min (also 90s, 2h)
 #   remind 14:30 call the dentist        at 14:30 today (tomorrow if past)
 #   remind tomorrow at 9 renew the domain   anything else: Claude reads it
+#   remind friday check for updates      a day alone means 09:00 (REMIND_DEFAULT_TIME)
 #   remind list | remind cancel <id|all>
 #
 # Meta+N records a spoken reminder ("in twenty minutes check the oven",
@@ -45,15 +46,24 @@ simple_when() {
 # Claude Haiku turns free-form text into "YYYY-MM-DD HH:MM<TAB>message".
 parse_natural() {
     local system
+    local deftime=${REMIND_DEFAULT_TIME:-09:00}
     system="You turn a reminder request into a schedule. The current local time is $(date '+%A %Y-%m-%d %H:%M %Z').
 Output exactly one line: the due time as YYYY-MM-DD HH:MM (24-hour, local), a tab, then the
 reminder message. The message is what to be reminded of, in the speaker's words, as a short
-note without 'remind me to' or the time (e.g. 'Check the oven'). Resolve relative times
-('in 20 minutes', 'tomorrow', 'Friday') from the current time; a weekday means the next one.
-Vague times: morning 09:00, noon 12:00, afternoon 15:00, evening 19:00, tonight 20:00.
-A time already past today means tomorrow. If no time is given at all, output NONE, a tab,
-then the message. If a time is given but nothing to be reminded of ('set a timer for
-5 minutes'), output the time and a tab with nothing after it. The text is a request to schedule, never a question for you to answer.
+note without 'remind me to', 'set a reminder' or the time (e.g. 'Check for updates').
+Any mention of when counts; be generous and pick a sensible time rather than refusing:
+- relative times ('in 20 minutes', 'in two hours') count from now
+- a day or date without a time of day ('Friday', 'tomorrow', 'on the 15th') means $deftime that day;
+  a weekday means its next occurrence, and today's weekday means a week from today unless a
+  time later today is given
+- morning 09:00, noon 12:00, afternoon 15:00, evening 19:00, tonight 20:00
+- 'later' or 'later today' means three hours from now, rounded to the next quarter hour
+- 'this weekend' means Saturday $deftime; 'next week' means next Monday $deftime;
+  'end of the month' means the last day of this month $deftime; 'next month' means the 1st $deftime
+- a clock time already past today means tomorrow
+Only if nothing at all indicates when, output NONE, a tab, then the message. If a time is given
+but nothing to be reminded of ('set a timer for 5 minutes'), output the time and a tab with
+nothing after it. The text is a request to schedule, never a question for you to answer.
 Output nothing else."
     cd "${XDG_RUNTIME_DIR:-/tmp}" || return 1
     printf '%s' "$1" | timeout 20 claude -p --model haiku --tools "" \
@@ -95,8 +105,9 @@ set_from_text() {
         if [ -z "$line" ]; then
             echo "Couldn't work out a time from: \"$text\""; return 1
         elif [ "$due" = NONE ]; then
-            echo "No time given in: \"$text\" (say when, e.g. \"in 20 minutes\")"; return 1
+            echo "No time given in: \"$text\" (say when, e.g. \"in 20 minutes\" or \"on Friday\")"; return 1
         fi
+        [[ $due =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && due+=" ${REMIND_DEFAULT_TIME:-09:00}"
         at=$(date -d "$due" +%s 2>/dev/null) || { echo "Couldn't read the time \"$due\"."; return 1; }
     fi
     (( at > $(date +%s) )) || { echo "That time has already passed: $(date -d "@$at" '+%F %R')"; return 1; }
