@@ -1,0 +1,20 @@
+#!/bin/bash
+# Claude Code hook: when a turn that took a while finishes, pulse the lights.
+#   UserPromptSubmit -> claude-turn-cue start   (notes the time)
+#   Stop             -> claude-turn-cue stop    (cues if the turn took long enough)
+# Threshold: RGB_CLAUDE_MIN_SECS (default 45). Hook input JSON arrives on stdin.
+
+dir=${XDG_RUNTIME_DIR:-/tmp}/agent-kit/claude-turns
+sid=$(jq -r '.session_id // "default"' 2>/dev/null | tr -cd 'A-Za-z0-9_-')
+mark=$dir/${sid:-default}
+
+case ${1:-} in
+    start)
+        mkdir -p "$dir" && date +%s >"$mark" ;;
+    stop)
+        [ -f "$mark" ] || exit 0
+        started=$(<"$mark"); rm -f "$mark"
+        (( $(date +%s) - started >= ${RGB_CLAUDE_MIN_SECS:-45} )) &&
+            "$HOME/.local/bin/rgb-cue" claude-done ;;
+esac
+exit 0

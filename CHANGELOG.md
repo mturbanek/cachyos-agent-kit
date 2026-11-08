@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.0 — 2026-11-08
+- Lighting cues (optional, `rgb/install.sh`): the `rgb-cues` user service
+  drives OpenRGB devices through a standard-library SDK client. Red breathing
+  keyboard while dictation listens, amber while transcribing, amber breathing
+  while a reminder is up, accent pulses when a Claude turn of 45 s or more
+  finishes (Claude Code hooks via `claude-turn-cue`), and a rainbow sweep,
+  amber pulses or red flashes after updates. Device state is saved and
+  restored exactly; modes are never written to flash.
+- The installer enables OpenRGB's local SDK server through its autostart
+  custom arguments.
+
 ## 1.8.0 — 2026-11-08
 - `Meta+`` now focuses the existing Claude Code window (restoring it and
   switching desktops), minimizes it if it's already focused, and only opens

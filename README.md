@@ -8,6 +8,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
+- **Lighting cues (optional):** with OpenRGB, `rgb/install.sh` makes your keyboard and case react: red breathing while dictation listens, amber while a reminder waits, a soft accent pulse when a long Claude turn finishes, a rainbow sweep after a clean update.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
@@ -137,6 +138,31 @@ What the installer does:
 
 Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 
+## Lighting cues (optional)
+
+```sh
+rgb/install.sh        # no root; safe to re-run
+```
+
+| When | Lights |
+|---|---|
+| Dictation is listening | keyboard breathes red |
+| Dictation is transcribing | keyboard solid amber |
+| A reminder is on screen | keyboard and case breathe amber until you click it |
+| A Claude Code turn of 45 s or more finishes | two soft pulses in your Plasma accent color |
+| An update finished | clean: a slow rainbow sweep; needs a look: amber pulses; problems: red double flashes |
+
+`rgb-cues` is a small user service that talks to OpenRGB's SDK server through its own standard-library client (`openrgb_sdk.py`). Before the first cue it saves every device's mode and colors, and puts them back exactly when nothing is active. Modes are switched for the session only and never saved to the devices' flash. Dictation outranks a reminder; short effects play over either and hand back.
+
+The installer:
+- turns on OpenRGB's SDK server at login, bound to 127.0.0.1, through OpenRGB's own autostart "custom arguments" setting (backing up `OpenRGB.json`), and restarts OpenRGB once if needed
+- installs and starts the `rgb-cues` user service
+- adds `UserPromptSubmit` and `Stop` hooks to `~/.claude/settings.json` (backed up, existing hooks kept) that time each Claude turn
+
+Cues come from `rgb-cue <cue>`: `claude-done`, `update-ok`, `update-attention`, `update-problem`, `reminder on|off [id]`. Try one by hand to see it. The Claude threshold is `RGB_CLAUDE_MIN_SECS` (default 45). Device matching is by name (`Keychron`/`keyboard` for the keyboard, the motherboard for the case); edit `KEYBOARD`/`CASE` in `rgb-cues` for other hardware.
+
+Off: `systemctl --user disable --now rgb-cues` (the hooks then do nothing). Logs: `journalctl --user -u rgb-cues -f`.
+
 ## Crash notifications
 
 - Only crashes of your own UID are shown. The same program notifies at most once a minute.
@@ -154,6 +180,7 @@ rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watc
    ~/.local/share/applications/{claude-agent,claude-focus,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
    ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
    ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
+rm ~/.local/bin/{rgb-cues,rgb-cue,claude-turn-cue} ~/.config/systemd/user/rgb-cues.service ~/.local/share/agent-kit/python/openrgb_sdk.py   # lighting cues; remove its two hooks from ~/.claude/settings.json
 rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
 ```
 

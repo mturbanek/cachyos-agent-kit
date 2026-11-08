@@ -203,6 +203,9 @@ echo "$status: $changes change(s), report $report"
 # A clean install of a single package isn't worth a popup.
 [ "$status" = ok ] && ! $reboot && (( upgraded == 0 )) && exit 0
 
+# Light cue (rgb-cues): sweep when clean, amber pulses or red flashes otherwise.
+[ -x "$HOME/.local/bin/rgb-cue" ] && "$HOME/.local/bin/rgb-cue" "update-$status"
+
 # The notification waits for a click, so it runs as its own unit: otherwise
 # update-watch.service stays active and misses the next pacman run.
 systemd-run --user --collect --quiet --unit="update-check-offer-$stamp" \

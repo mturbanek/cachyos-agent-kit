@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Send a lighting cue to rgb-cues.
+
+usage: rgb-cue claude-done | update-ok | update-attention | update-problem
+       rgb-cue reminder on|off [id]
+       rgb-cue reload            (re-read the Plasma accent color)
+
+Does nothing, quietly, if rgb-cues isn't running.
+"""
+import os
+import socket
+import sys
+
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip())
+    sys.exit(0 if len(sys.argv) > 1 else 2)
+path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "agent-kit/rgb.sock")
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.sendto(" ".join(sys.argv[1:4]).encode(), path)
+except OSError:
+    pass

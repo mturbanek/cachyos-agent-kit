@@ -145,7 +145,10 @@ cancel() {
 case ${1:-} in
     --fire)
         msg=${2:-Reminder}
+        cue="$HOME/.local/bin/rgb-cue"
+        [ -x "$cue" ] && "$cue" reminder on "$$"     # keyboard and case breathe amber
         choice=$(note critical "Reminder" "$msg" --action=snooze="Snooze 10 min" --action=done="Done" --wait)
+        [ -x "$cue" ] && "$cue" reminder off "$$"
         if [ "$choice" = snooze ]; then
             schedule $(( $(date +%s) + 600 )) "$msg" >/dev/null
         fi

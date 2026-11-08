@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Light cues on the keyboard and case through OpenRGB's SDK server.
+
+States (stay on until cleared, highest first):
+  dictation  keyboard breathes red while Voxtype records, solid amber while
+             it transcribes (read from $XDG_RUNTIME_DIR/voxtype/state)
+  reminder   keyboard and motherboard breathe amber while a reminder is up
+Short effects (play over the current state, then hand back):
+  claude-done      two soft pulses in the Plasma accent color
+  update-ok        a slow rainbow sweep
+  update-attention two amber pulses
+  update-problem   three red double flashes
+
+Other programs send cues with `rgb-cue <cue> [on|off] [id]`. Before the first
+cue, every device's mode and colors are saved; when nothing is active they're
+put back exactly. Modes are changed for the session only, never saved to the
+devices' flash. Needs OpenRGB running with its SDK server on 127.0.0.1 (port: RGB_CUES_PORT,
+else the Server.default_port in OpenRGB.json, else 6742).
+"""
+import colorsys
+import configparser
+import math
+import os
+import signal
+import socket
+import sys
+import time
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent),
+                str(Path.home() / ".local/share/agent-kit/python")]
+from openrgb_sdk import Client, rgb  # noqa: E402
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+SOCKET = RUNTIME / "agent-kit/rgb.sock"
+VOXTYPE_STATE = RUNTIME / "voxtype/state"
+def openrgb_port():
+    try:
+        import json
+        cfg = json.loads((Path.home() / ".config/OpenRGB/OpenRGB.json").read_text())
+        return int(cfg["Server"]["default_port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 6742
+
+
+PORT = int(os.environ.get("RGB_CUES_PORT") or openrgb_port())
+FPS = 30
+
+RED = (255, 30, 30)
+AMBER = (255, 150, 0)
+KEYBOARD = ("keyboard", "keychron")      # name fragments, lowercase
+CASE = ("aorus", "motherboard", "x870")  # the board drives the case ARGB
+
+
+def accent():
+    kde = configparser.ConfigParser(interpolation=None, strict=False)
+    kde.optionxform = str
+    kde.read(Path.home() / ".config/kdeglobals")
+    value = (kde.get("General", "AccentColor", fallback=None)
+             or kde.get("Colors:Selection", "BackgroundNormal", fallback="61,174,233"))
+    return tuple(int(c) for c in value.split(",")[:3])
+
+
+def scale(color, k):
+    return rgb(*(c * max(0.0, min(1.0, k)) for c in color))
+
+
+class Lights:
+    def __init__(self):
+        self.client = None
+        self.ctrls = []
+        self.saved = None      # [(controller, mode index, mode colors, led colors)]
+        self.scene = None      # name of what's showing
+
+    def connect(self):
+        self.client = Client(port=PORT, name="agent-kit rgb-cues")
+        self.ctrls = self.client.controllers()
+
+    def pick(self, fragments):
+        return [c for c in self.ctrls if any(f in c.name.lower() for f in fragments)]
+
+    def snapshot(self):
+        self.ctrls = self.client.controllers()
+        self.saved = [(c, c.active_mode, list(c.modes[c.active_mode].colors), list(c.colors))
+                      for c in self.ctrls if c.modes]
+
+    def restore(self):
+        for c, mode, mode_colors, led_colors in self.saved or []:
+            self.client.set_mode(c, mode, mode_colors or None)
+            if c.modes[mode].name.lower() == "direct" and led_colors:
+                self.client.set_leds(c, led_colors)
+        self.saved = None
+
+    def hardware(self, devices, modes, color):
+        for c in devices:
+            i = c.mode_index(*modes)
+            if i is not None:
+                self.client.set_mode(c, i, [rgb(*color)])
+
+    def direct(self, devices):
+        for c in devices:
+            i = c.mode_index("Direct")
+            if i is not None and c.active_mode != i:
+                self.client.set_mode(c, i)
+
+    def frame(self, devices, color_at):
+        """color_at(position 0..1 along the device) -> packed color."""
+        for c in devices:
+            n = len(c.leds)
+            if n:
+                self.client.set_leds(c, [color_at(j / max(1, n - 1)) for j in range(n)])
+
+
+# Short effects: (duration in seconds, devices, function(t, pos) -> packed color)
+def effects(acc):
+    def pulses(color, count, length):
+        return lambda t, pos: scale(color, math.sin(math.pi * (t * count / length) % math.pi))
+
+    def double_flash(t, pos):
+        phase = (t % 0.8) / 0.8
+        return rgb(*RED) if phase < 0.12 or 0.24 <= phase < 0.36 else 0
+
+    def sweep(t, pos):
+        hue = (pos - t / 3.0) % 1.0
+        fade = min(1.0, t / 0.4, (3.0 - t) / 0.6)
+        return scale(tuple(int(255 * v) for v in colorsys.hsv_to_rgb(hue, 0.9, 1.0)), fade)
+
+    return {
+        "claude-done": (2.4, KEYBOARD + CASE, pulses(acc, 2, 2.4)),
+        "update-ok": (3.0, KEYBOARD + CASE, sweep),
+        "update-attention": (2.4, KEYBOARD + CASE, pulses(AMBER, 2, 2.4)),
+        "update-problem": (2.4, KEYBOARD + CASE, double_flash),
+    }
+
+
+def main():
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        SOCKET.unlink()
+    except FileNotFoundError:
+        pass
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(str(SOCKET))
+    sock.setblocking(False)
+
+    lights = Lights()
+
+    def stop(*_):
+        try:
+            if lights.client and lights.saved:
+                lights.restore()
+        finally:
+            sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    reminders = set()
+    effect = None          # (name, started)
+    fx = effects(accent())
+
+    while True:
+        # Connect, or reconnect after OpenRGB restarts (e.g. after resume).
+        if lights.client is None:
+            try:
+                lights.connect()
+                print(f"connected: {', '.join(c.name for c in lights.ctrls)}", flush=True)
+            except OSError:
+                time.sleep(5)
+                continue
+        try:
+            while True:
+                try:
+                    msg = sock.recv(256).decode().split()
+                except BlockingIOError:
+                    break
+                cue, arg, ident = (msg + ["", "", ""])[:3]
+                if cue == "reminder":
+                    (reminders.add if arg != "off" else reminders.discard)(ident or "default")
+                elif cue in fx:
+                    effect = (cue, time.monotonic())
+                elif cue == "reload":
+                    fx = effects(accent())
+
+            try:
+                voxtype = VOXTYPE_STATE.read_text().strip()
+            except OSError:
+                voxtype = "idle"
+
+            if effect and time.monotonic() - effect[1] > fx[effect[0]][0]:
+                effect = None
+            if voxtype == "recording":
+                scene = "dictation-recording"
+            elif voxtype == "transcribing":
+                scene = "dictation-transcribing"
+            elif effect:
+                scene = effect[0]
+            elif reminders:
+                scene = "reminder"
+            else:
+                scene = None
+
+            if scene != lights.scene:
+                if lights.scene in fx and scene is not None:
+                    lights.restore()    # leave Direct mode cleanly before the next scene
+                if lights.saved is None and scene is not None:
+                    lights.snapshot()
+                if scene is None:
+                    lights.restore()
+                elif scene == "dictation-recording":
+                    lights.hardware(lights.pick(KEYBOARD), ("Breathing",), RED)
+                elif scene == "dictation-transcribing":
+                    lights.hardware(lights.pick(KEYBOARD), ("Solid Color", "Static"), AMBER)
+                elif scene == "reminder":
+                    lights.hardware(lights.pick(KEYBOARD + CASE), ("Breathing",), AMBER)
+                else:
+                    lights.direct(lights.pick(fx[scene][1]))
+                lights.scene = scene
+                print(f"scene: {scene}", flush=True)
+
+            if scene in fx:
+                t = time.monotonic() - effect[1]
+                color_at = fx[scene][2]
+                lights.frame(lights.pick(fx[scene][1]), lambda pos: color_at(t, pos))
+        except (OSError, ConnectionError, ValueError) as e:
+            print(f"OpenRGB connection lost ({e}); reconnecting", flush=True)
+            lights.client, lights.scene, lights.saved = None, None, None
+            continue
+        time.sleep(1 / FPS)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+[Unit]
+Description=Lighting cues on the keyboard and case (OpenRGB)
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/rgb-cues
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
