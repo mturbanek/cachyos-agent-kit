@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — 2026-11-08
+- Optional local dictation: `dictation/install.sh` installs Voxtype (Whisper
+  large-v3-turbo on Vulkan) with GPG and SHA-256 verification, a KDE-friendly
+  config (toggle mode, ydotool typing via uaccess, media pause, beeps), user
+  services, and a `Meta+Z` shortcut.
+
 ## 1.3.0 — 2026-11-08
 - Update check: `update-watch.path` notices every pacman run, holds off idle
   sleep while it runs, and then `update-check` verifies initramfs and boot files

@@ -1,0 +1,51 @@
+# Voxtype config written by cachyos-agent-kit (dictation/install.sh).
+# Full reference: `voxtype config`, or docs/USER_MANUAL.md upstream.
+# Restart after changes: systemctl --user restart voxtype
+
+engine = "whisper"
+state_file = "auto"
+
+[hotkey]
+# KWin shortcuts send no key-release events, so recording is a toggle bound
+# in KDE (Meta+Z → `voxtype record toggle`), not Voxtype's own evdev hotkey,
+# which would need the input group.
+enabled = false
+mode = "toggle"
+
+[audio]
+device = "default"
+sample_rate = 16000
+# Long enough to dictate a whole prompt.
+max_duration_secs = 180
+# Pause Spotify, browser video and other MPRIS players while you talk.
+pause_media = true
+
+[audio.feedback]
+# Start/stop beeps, so you know whether it's listening.
+enabled = true
+theme = "subtle"
+
+[whisper]
+# large-v3-turbo on the GPU through Vulkan. Stays loaded (~1.6 GB VRAM) so
+# results come back right away; set on_demand_loading = true to free the VRAM
+# between recordings at the cost of a short load delay each time.
+model = "large-v3-turbo"
+language = "en"
+translate = false
+on_demand_loading = false
+# Spelling hints for words Whisper would otherwise guess at.
+initial_prompt = "Claude, Claude Code, KDE Plasma, KWin, CachyOS, Limine, pacman, systemd, kitty, fish, Dolphin, NVIDIA, GitHub."
+
+[output]
+mode = "type"
+# KWin has no virtual-keyboard protocol (so no wtype). ydotool types through
+# /dev/uinput, which the desktop user can already open via uaccess.
+driver_order = ["ydotool", "clipboard"]
+fallback_to_clipboard = true
+type_delay_ms = 0
+
+[output.notification]
+# Stays up while recording: the on-screen sign that the mic is live.
+on_recording_start = true
+on_recording_stop = false
+on_transcription = false
