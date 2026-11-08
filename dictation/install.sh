@@ -7,6 +7,7 @@
 #   Meta+Ctrl+Z   dictate, tidied by Claude     DICTATION_CLEAN_SHORTCUT
 #   Meta+Alt+Z    speak a prompt to Claude Code DICTATION_AGENT_SHORTCUT
 #   Meta+Shift+Z  cancel                        DICTATION_CANCEL_SHORTCUT
+#   Meta+N        speak a reminder              DICTATION_REMIND_SHORTCUT
 #
 # Asks for sudo once, to install ydotool, wl-clipboard and quickshell from
 # the repos. Everything else goes in your home directory: the verified
@@ -26,6 +27,7 @@ SHORTCUT=${DICTATION_SHORTCUT:-Meta+Z}
 CLEAN_SHORTCUT=${DICTATION_CLEAN_SHORTCUT:-Meta+Ctrl+Z}
 AGENT_SHORTCUT=${DICTATION_AGENT_SHORTCUT:-Meta+Alt+Z}
 CANCEL_SHORTCUT=${DICTATION_CANCEL_SHORTCUT:-Meta+Shift+Z}
+REMIND_SHORTCUT=${DICTATION_REMIND_SHORTCUT:-Meta+N}
 # release asset suffix -> installed name (the OSD launcher finds its frontend beside it)
 declare -A BINARIES=([$VARIANT]=voxtype [linux-x86_64-osd]=voxtype-osd
     [linux-x86_64-osd-quickshell]=voxtype-osd-quickshell [linux-x86_64-audio-bridge]=voxtype-audio-bridge)
@@ -166,13 +168,17 @@ systemctl --user restart voxtype.service
 step "Claude profiles and shortcuts"
 install -m755 bin/dictation-agent bin/dictation-clean "$BIN/"
 bind() {   # bind <key> <desktop id> <name>
-    sed "s|@BIN@|$BIN|" "applications/$2" >"$HOME/.local/share/applications/$2"
+    sed -e "s|@BIN@|$BIN|" -e "s|@CACHE@|${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit|" \
+        "applications/$2" >"$HOME/.local/share/applications/$2"
     "$BIN/agent-shortcut" "$1" "$2" "$3"
 }
 bind "$SHORTCUT" dictation-toggle.desktop "Dictation"
 bind "$CLEAN_SHORTCUT" dictation-clean.desktop "Dictation: cleaned up"
 bind "$AGENT_SHORTCUT" dictation-agent.desktop "Dictation: ask Claude"
 bind "$CANCEL_SHORTCUT" dictation-cancel.desktop "Dictation: cancel"
+bind "$REMIND_SHORTCUT" dictation-remind.desktop "Dictation: reminder"
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit"
+[ -x "$BIN/remind" ] || echo "Note: run ./install.sh too; Meta+N needs its remind command."
 
 cat <<EOF
 
@@ -182,6 +188,7 @@ A beep and the overlay mean the mic is live. End with "submit" to press Enter.
   $CLEAN_SHORTCUT   same, tidied by Claude Haiku before typing
   $AGENT_SHORTCUT   speak a prompt; a Claude Code window opens with it
   $CANCEL_SHORTCUT  throw the current recording away
+  $REMIND_SHORTCUT        speak a reminder: "in 20 minutes check the oven"
 
   Status:   voxtype status        Logs: journalctl --user -u voxtype -f
   Config:   $conf

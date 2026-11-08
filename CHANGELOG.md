@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 — 2026-11-08
+- `Meta+`` now focuses the existing Claude Code window (restoring it and
+  switching desktops), minimizes it if it's already focused, and only opens
+  one if none exists (`agent-focus`, via a KWin script). `Meta+Alt+`` opens
+  a new window.
+- Reminders: `remind <when> <what>` with simple times or natural language
+  (Claude Haiku), list/cancel, snooze; `Meta+N` takes a spoken reminder
+  through a new `remind` dictation profile (config v5).
+
 ## 1.7.0 — 2026-11-08
 - Copy text from screen: `Meta+Shift+T` (`ocr-region`) OCRs a selected region
   to the clipboard via Spectacle + tesseract, with dark-theme image prep and an

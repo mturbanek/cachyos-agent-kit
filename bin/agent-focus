@@ -1,0 +1,36 @@
+#!/bin/bash
+# Meta+`: bring back the Claude Code window you already have, or open one.
+# Focuses the topmost window of class "agent" (agent-launch, agent-ask),
+# restoring it if minimized and switching to its desktop. If that window is
+# already focused, it is minimized instead, so the key toggles it.
+# Meta+Alt+` (agent-launch) always opens a new window.
+
+set -u
+
+# No Claude window at all: open one.
+if ! pgrep -f -- '--class agent( |$)' >/dev/null; then
+    exec "$HOME/.local/bin/agent-launch" "$@"
+fi
+
+# KWin owns the windows on Wayland; only a KWin script can raise one.
+script=${XDG_RUNTIME_DIR:-/tmp}/agent-kit-focus.js
+cat >"$script" <<'EOF'
+const wins = workspace.stackingOrder.filter(w => w.resourceClass === "agent" && w.normalWindow);
+if (wins.length) {
+    const w = wins[wins.length - 1];
+    if (workspace.activeWindow === w && !w.minimized) {
+        w.minimized = true;
+    } else {
+        w.minimized = false;
+        if (!w.onAllDesktops && w.desktops.length && !w.desktops.includes(workspace.currentDesktop)) {
+            workspace.currentDesktop = w.desktops[0];
+        }
+        workspace.activeWindow = w;
+    }
+}
+EOF
+
+kwin() { qdbus6 org.kde.KWin /Scripting "org.kde.kwin.Scripting.$@" >/dev/null 2>&1; }
+kwin unloadScript agent-kit-focus
+kwin loadScript "$script" agent-kit-focus && kwin start
+kwin unloadScript agent-kit-focus

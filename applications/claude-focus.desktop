@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Claude Code (focus)
+Comment=Bring back the open Claude Code window, or open one
+Exec=@BIN@/agent-focus
+Icon=utilities-terminal
+Terminal=false
+NoDisplay=true
+StartupWMClass=agent

@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 BIN=$HOME/.local/bin
 SKILLS=$HOME/.claude/skills
 SHORTCUT=${AGENT_SHORTCUT:-Meta+\`}
+NEW_SHORTCUT=${AGENT_NEW_SHORTCUT:-Meta+Alt+\`}
 ASK_SHORTCUT=${AGENT_ASK_SHORTCUT:-Meta+Ctrl+\`}
 OCR_SHORTCUT=${OCR_SHORTCUT:-Meta+Shift+T}
 
@@ -20,8 +21,9 @@ mkdir -p "$BIN" "$SKILLS" "$HOME/.agents/skills" \
     "$HOME/.local/share/kio/servicemenus"
 
 install -m755 bin/agent-launch bin/agent-ask bin/crash-watch bin/crash-mute bin/firefox-crash-info \
-    bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch bin/ocr-region "$BIN/"
-for d in claude-agent claude-ask ocr-region; do
+    bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch bin/ocr-region \
+    bin/agent-focus bin/remind "$BIN/"
+for d in claude-agent claude-focus claude-ask ocr-region; do
     sed "s|@BIN@|$BIN|" applications/$d.desktop >"$HOME/.local/share/applications/$d.desktop"
 done
 # Plasma 6 only loads service menus that are executable.
@@ -55,7 +57,8 @@ systemctl --user restart crash-watch.service
 [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit/update-check.offset" ] || "$BIN/update-check" --init
 systemctl --user enable --now update-watch.path
 
-"$BIN/agent-shortcut" "$SHORTCUT"
+"$BIN/agent-shortcut" "$NEW_SHORTCUT" claude-agent.desktop "Claude Code"
+"$BIN/agent-shortcut" "$SHORTCUT" claude-focus.desktop "Claude Code (focus)"
 "$BIN/agent-shortcut" "$ASK_SHORTCUT" claude-ask.desktop "Ask Claude"
 "$BIN/agent-shortcut" "$OCR_SHORTCUT" ocr-region.desktop "Copy Text from Screen"
 

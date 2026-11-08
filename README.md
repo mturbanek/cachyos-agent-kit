@@ -2,8 +2,9 @@
 
 Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
 
-- **One-key agent:** `Meta+`` opens Claude Code in its own terminal window, in `~/work`, in auto permission mode.
+- **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
+- **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`, or press `Meta+N` and just say it (with the dictation add-on).
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
@@ -38,7 +39,8 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 | `AGENT_WORKDIR` | `~/work` | agent-launch |
 | `AGENT_TERMINAL` | `kitty` | agent-launch (must accept `--class`/`--title`) |
 | `AGENT_PERMISSION_MODE` | `auto` | agent-launch |
-| `AGENT_SHORTCUT` | ``Meta+` `` | install.sh |
+| `AGENT_SHORTCUT` | ``Meta+` `` | install.sh (focus or open) |
+| `AGENT_NEW_SHORTCUT` | ``Meta+Alt+` `` | install.sh (always a new window) |
 | `AGENT_ASK_SHORTCUT` | ``Meta+Ctrl+` `` | install.sh |
 | `OCR_SHORTCUT` | `Meta+Shift+T` | install.sh |
 | `OCR_LANGS` | `eng` | ocr-region (e.g. `eng+deu`; needs `tesseract-data-<lang>`) |
@@ -58,6 +60,21 @@ This endpoint is undocumented and may change.
 In Dolphin, right-click files or folders → **Ask Claude about this**. From a shell: `agent-ask` or `agent-ask --files <paths>`.
 
 The preview shows exactly what will be sent, so check it before you ask if you might have copied a password.
+
+## Reminders
+
+```sh
+remind 25 check the oven              # in 25 minutes
+remind 1h30m stretch                  # also 90s, 2h
+remind 14:30 call the dentist         # today, or tomorrow if 14:30 has passed
+remind friday at 3pm send the invoice # anything else is read by Claude Haiku
+remind list
+remind cancel <id|all>
+```
+
+With the dictation add-on, press `Meta+N`, say the reminder ("in twenty minutes check the oven", "tomorrow morning call mom"), and press `Meta+N` again. Nothing is typed: a notification confirms the time and message, with **Cancel**. If no time was said, it tells you instead of guessing.
+
+The reminder pops up as a notification that stays on screen, with **Snooze 10 min** and **Done**. Each reminder is a systemd user timer on the wall clock, so one that comes due while the PC is asleep fires right after it wakes. Reminders don't survive a reboot or logout.
 
 ## Copy text from screen
 
@@ -95,6 +112,7 @@ dictation/install.sh        # safe to re-run; upgrades its own config (keeps a .
 | `Meta+Ctrl+Z` | same, but Claude Haiku tidies grammar and filler first (~1.5 s) | `DICTATION_CLEAN_SHORTCUT` |
 | `Meta+Alt+Z` | open Claude Code with what you said as the prompt | `DICTATION_AGENT_SHORTCUT` |
 | `Meta+Shift+Z` | throw the current recording away | `DICTATION_CANCEL_SHORTCUT` |
+| `Meta+N` | speak a reminder (see [Reminders](#reminders)) | `DICTATION_REMIND_SHORTCUT` |
 
 What the installer does:
 - Installs `ydotool`, `wl-clipboard` and `quickshell` with sudo, the only root step.
@@ -131,8 +149,8 @@ Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 ```sh
 systemctl --user disable --now crash-watch update-watch.path
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,agent-ask,ocr-region,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
-   ~/.local/share/applications/{claude-agent,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
+rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
+   ~/.local/share/applications/{claude-agent,claude-focus,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
    ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
    ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
 rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
@@ -145,7 +163,7 @@ systemctl --user disable --now voxtype ydotool
 systemctl --user disable --now dictation-osd-theme.path
 rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge,dictation-agent,dictation-clean,dictation-osd-theme} \
    ~/.config/systemd/user/{voxtype.service,dictation-osd-theme.path,dictation-osd-theme.service} \
-   ~/.local/share/applications/dictation-{toggle,clean,agent,cancel}.desktop
+   ~/.local/share/applications/dictation-{toggle,clean,agent,cancel,remind}.desktop
 rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and models
 ```
 

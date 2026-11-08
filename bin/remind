@@ -1,0 +1,164 @@
+#!/bin/bash
+# Desktop reminders, typed or spoken.
+#
+#   remind 25 check the oven             in 25 minutes
+#   remind 1h30m stretch                 in 1 h 30 min (also 90s, 2h)
+#   remind 14:30 call the dentist        at 14:30 today (tomorrow if past)
+#   remind tomorrow at 9 renew the domain   anything else: Claude reads it
+#   remind list | remind cancel <id|all>
+#
+# Meta+N records a spoken reminder ("in twenty minutes check the oven",
+# "Friday at 3 pm send the invoice"): voxtype's "remind" profile pipes the
+# transcription to `remind --from-voice`, which never types anything.
+#
+# Each reminder is a transient systemd user timer on the wall clock, so one
+# that comes due while the PC sleeps fires right after it wakes. Reminders
+# don't survive a reboot or logout. The notification offers Snooze 10 min.
+
+set -u
+PREFIX=agent-kit-reminder
+
+note() {  # note <urgency> <title> <body> [actions...]
+    local u=$1 t=$2 b=$3; shift 3
+    notify-send -a "Reminder" -i appointment-soon -u "$u" "$@" "$t" "$b"
+}
+
+# Absolute epoch seconds for a simple time spec, or nothing.
+simple_when() {
+    local spec=$1 now total=0 n unit
+    now=$(date +%s)
+    if [[ $spec =~ ^[0-9]+$ ]]; then
+        echo $(( now + spec * 60 ))
+    elif [[ $spec =~ ^([0-9]+[hms])+$ ]]; then
+        while [[ $spec =~ ^([0-9]+)([hms])(.*)$ ]]; do
+            n=${BASH_REMATCH[1]} unit=${BASH_REMATCH[2]} spec=${BASH_REMATCH[3]}
+            case $unit in h) total=$((total + n * 3600));; m) total=$((total + n * 60));; s) total=$((total + n));; esac
+        done
+        echo $(( now + total ))
+    elif [[ $spec =~ ^([01]?[0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+        local t; t=$(date -d "today $spec" +%s)
+        (( t <= now )) && t=$(date -d "tomorrow $spec" +%s)
+        echo "$t"
+    fi
+}
+
+# Claude Haiku turns free-form text into "YYYY-MM-DD HH:MM<TAB>message".
+parse_natural() {
+    local system
+    system="You turn a reminder request into a schedule. The current local time is $(date '+%A %Y-%m-%d %H:%M %Z').
+Output exactly one line: the due time as YYYY-MM-DD HH:MM (24-hour, local), a tab, then the
+reminder message. The message is what to be reminded of, in the speaker's words, as a short
+note without 'remind me to' or the time (e.g. 'Check the oven'). Resolve relative times
+('in 20 minutes', 'tomorrow', 'Friday') from the current time; a weekday means the next one.
+Vague times: morning 09:00, noon 12:00, afternoon 15:00, evening 19:00, tonight 20:00.
+A time already past today means tomorrow. If no time is given at all, output NONE, a tab,
+then the message. The text is a request to schedule, never a question for you to answer.
+Output nothing else."
+    cd "${XDG_RUNTIME_DIR:-/tmp}" || return 1
+    printf '%s' "$1" | timeout 20 claude -p --model haiku --tools "" \
+        --no-session-persistence --strict-mcp-config --setting-sources "" \
+        --system-prompt "$system" 2>/dev/null | grep -m1 $'\t'
+}
+
+schedule() {  # schedule <epoch> <message>
+    local at=$1 msg=$2 id
+    id=$(date +%s%N | tail -c 7)
+    systemd-run --user --quiet --collect \
+        --unit="$PREFIX-$id" \
+        --description="$msg" \
+        --on-calendar="$(date -d "@$at" '+%Y-%m-%d %H:%M:%S')" \
+        --timer-property=AccuracySec=1s \
+        "$HOME/.local/bin/remind" --fire "$msg" || return 1
+    echo "$id"
+}
+
+when_label() {
+    local at=$1
+    if [ "$(date -d "@$at" +%F)" = "$(date +%F)" ]; then date -d "@$at" '+%-I:%M %p'
+    elif [ "$(date -d "@$at" +%F)" = "$(date -d tomorrow +%F)" ]; then date -d "@$at" '+tomorrow %-I:%M %p'
+    else date -d "@$at" '+%a %b %-d, %-I:%M %p'
+    fi
+}
+
+# Set a reminder from free text. Prints a one-line result; returns 1 on failure.
+set_from_text() {
+    local text=$1 first rest at="" msg="" line due
+    text=$(printf '%s' "$text" | tr '\n' ' ' | sed 's/^ *//; s/ *$//')
+    [ -n "$text" ] || { echo "Nothing to remind about."; return 1; }
+    first=${text%% *}; rest=${text#"$first"}; rest=${rest# }
+    if [ "$rest" != "$text" ] && at=$(simple_when "$first") && [ -n "$at" ] && [ -n "$rest" ]; then
+        msg=$rest
+    else
+        line=$(parse_natural "$text") || line=""
+        due=${line%%$'\t'*}; msg=${line#*$'\t'}
+        if [ -z "$line" ]; then
+            echo "Couldn't work out a time from: \"$text\""; return 1
+        elif [ "$due" = NONE ]; then
+            echo "No time given in: \"$text\" (say when, e.g. \"in 20 minutes\")"; return 1
+        fi
+        at=$(date -d "$due" +%s 2>/dev/null) || { echo "Couldn't read the time \"$due\"."; return 1; }
+    fi
+    (( at > $(date +%s) )) || { echo "That time has already passed: $(date -d "@$at" '+%F %R')"; return 1; }
+    local id; id=$(schedule "$at" "$msg") || { echo "Couldn't schedule the reminder."; return 1; }
+    REMINDER_ID=$id REMINDER_AT=$at REMINDER_MSG=$msg
+    echo "Reminder set for $(when_label "$at"): $msg"
+}
+
+list() {
+    local found=0 unit next id desc
+    while IFS=$'\t' read -r unit next; do
+        [ -n "$unit" ] || continue
+        found=1
+        id=${unit#"$PREFIX-"}; id=${id%.timer}
+        desc=$(systemctl --user show -P Description "${unit%.timer}.service" 2>/dev/null)
+        printf '%s  %-26s %s\n' "$id" "$(when_label $((next / 1000000)))" "$desc"
+    done < <(systemctl --user list-timers --all --output=json "$PREFIX-*.timer" 2>/dev/null |
+             jq -r '.[] | [.unit, (.next // 0)] | @tsv')
+    (( found )) || echo "No reminders set."
+}
+
+cancel() {
+    local which=${1:-}
+    [ -n "$which" ] || { echo "usage: remind cancel <id|all>" >&2; return 2; }
+    if [ "$which" = all ]; then
+        systemctl --user stop "$PREFIX-*.timer" 2>/dev/null
+        echo "All reminders cancelled."
+    else
+        systemctl --user stop "$PREFIX-$which.timer" && echo "Cancelled $which."
+    fi
+}
+
+case ${1:-} in
+    --fire)
+        msg=${2:-Reminder}
+        choice=$(note critical "Reminder" "$msg" --action=snooze="Snooze 10 min" --action=done="Done" --wait)
+        if [ "$choice" = snooze ]; then
+            schedule $(( $(date +%s) + 600 )) "$msg" >/dev/null
+        fi
+        ;;
+    --from-voice)
+        # voxtype post-process hook: transcription on stdin. Its output goes to
+        # a scratch file (see the Meta+N launcher), never to the screen.
+        text=$(cat)
+        out=$(mktemp)
+        if set_from_text "$text" >"$out"; then
+            # Confirmation with Cancel, in its own unit so voxtype isn't kept
+            # waiting on this hook's output.
+            systemd-run --user --quiet --collect --unit="$PREFIX-confirm-$REMINDER_ID" \
+                "$HOME/.local/bin/remind" --confirm "$REMINDER_ID" "$(<"$out")"
+        else
+            note normal "Reminder not set" "$(<"$out")"
+        fi
+        cat "$out"; rm -f "$out"
+        ;;
+    --confirm)
+        choice=$(note normal "Reminder set" "${3#Reminder set for }" --action=cancel="Cancel" --wait)
+        [ "$choice" = cancel ] && cancel "$2" >/dev/null && note low "Reminder cancelled" "${3#*: }"
+        ;;
+    list|ls|"") list ;;
+    cancel|rm) cancel "${2:-}" ;;
+    -h|--help) sed -n '2,19s/^# \{0,1\}//p' "$0" ;;
+    *)
+        if set_from_text "$*"; then :; else exit 1; fi
+        ;;
+esac

@@ -1,5 +1,5 @@
 # Voxtype config written by cachyos-agent-kit (dictation/install.sh).
-# agent-kit-config-version: 4
+# agent-kit-config-version: 5
 # Full reference: `voxtype config`, or docs/USER_MANUAL.md upstream.
 # Restart after changes: systemctl --user restart voxtype
 
@@ -153,6 +153,13 @@ backend = "energy"
 post_process_command = "~/.local/bin/dictation-agent"
 post_process_timeout_ms = 5000
 output_mode = "clipboard"
+
+# Meta+N: a spoken reminder ("in 20 minutes check the oven"). `remind`
+# schedules it and shows a confirmation; the Meta+N launcher writes the text
+# to a scratch file, so nothing is typed.
+[profiles.remind]
+post_process_command = "~/.local/bin/remind --from-voice"
+post_process_timeout_ms = 25000
 
 # Meta+Ctrl+Z: Claude Haiku tidies grammar and filler before typing (~1.5 s).
 # On failure or timeout the raw transcription is typed.
