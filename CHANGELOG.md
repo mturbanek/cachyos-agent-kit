@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.1 — 2026-11-08
+- Dictation HUD: the mode badge showed "Dictate" when a recording used the
+  same profile as the one before it (e.g. Meta+Alt+Z twice in a row), because
+  the cached profile didn't change and the badge was never updated. The cache
+  is now cleared at the start of each session.
+
 ## 1.10.0 — 2026-11-08
 - Dictation HUD (`dictation-hud.service`): a click-through Quickshell overlay
   around Voxtype's orb, separate from Voxtype's own files. A mode badge

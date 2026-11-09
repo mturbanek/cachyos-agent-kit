@@ -92,6 +92,11 @@ ShellRoot {
             if (prev === "idle" || sessionStart === 0) {
                 sessionStart = Date.now();
                 mode = "dictate";
+                // Forget the last session's profile: if this one uses the same
+                // profile, the reload below wouldn't change profileRaw, so
+                // onProfileRawChanged wouldn't fire and the badge would stay
+                // on "Dictate".
+                profileRaw = "";
                 stageText = "";
             }
             recordStart = Date.now();
