@@ -134,6 +134,15 @@ install -m644 systemd/dictation-osd-theme.path systemd/dictation-osd-theme.servi
 systemctl --user daemon-reload
 systemctl --user enable --now dictation-osd-theme.path
 
+step "Dictation HUD (mode badge, timer, Claude step and results around the orb)"
+install -m755 bin/dictation-status bin/dictation-cancel "$BIN/"
+install -Dm644 share/dictation-hud/shell.qml \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/agent-kit/dictation-hud/shell.qml"
+install -m644 systemd/dictation-hud.service "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable dictation-hud.service
+systemctl --user restart dictation-hud.service
+
 step "Model: $MODEL (~1.6 GB, verified by Voxtype)"
 "$BIN/voxtype" setup --download --model "$MODEL" --no-post-install
 

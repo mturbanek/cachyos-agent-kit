@@ -9,5 +9,8 @@ if [ -n "${text//[[:space:]]/}" ]; then
     # Its own unit, so restarting voxtype doesn't take the Claude window with it.
     systemd-run --user --collect --quiet --unit="dictation-agent-$(date +%s%N)" \
         "$HOME/.local/bin/agent-launch" "$text"
+    "$HOME/.local/bin/dictation-status" result ok "Opening Claude Code…"
+else
+    "$HOME/.local/bin/dictation-status" result warn "Nothing to ask"
 fi
 printf '%s' "$text"

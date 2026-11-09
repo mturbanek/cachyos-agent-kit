@@ -136,6 +136,14 @@ What the installer does:
 
 **Overlay colors** come from your KDE color scheme: `dictation-osd-theme` writes them to `~/.config/voxtype/osd/plasma/`, and a watcher re-runs it (and restarts voxtype) when you change the scheme or accent color. The orb's look is the `[osd]` section of the config.
 
+**HUD around the orb** (`dictation-hud`, a separate click-through Quickshell overlay, so Voxtype upgrades don't touch it):
+- **Mode badge** above the orb: Dictate, Clean up, Ask Claude or Reminder. It follows the profile Voxtype will actually use, so starting with `Meta+Z` and stopping with `Meta+Ctrl+Z` shows Clean up.
+- **Timer and limit bezel:** elapsed time below the orb, and a ring that fills toward `max_duration_secs`. It turns amber with 30 s left (the caption switches to "0:30 left") and red for the last 10 s.
+- **Working step:** a spinner, and "Claude is tidying…" or "Reading the time…" once Whisper is done and Claude takes over.
+- **Result:** a short caption afterwards, such as "Cleaned up", "Typed as spoken (cleanup timed out)", "Nothing heard", "Cancelled", "Opening Claude Code…" or "Reminder · Fri 9:00 AM".
+
+The scripts report to it with `dictation-status stage|result …`, which writes `$XDG_RUNTIME_DIR/agent-kit/dictation-status.json`.
+
 Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 
 ## Lighting cues (optional)
@@ -188,11 +196,11 @@ Dictation:
 
 ```sh
 systemctl --user disable --now voxtype ydotool
-systemctl --user disable --now dictation-osd-theme.path
-rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge,dictation-agent,dictation-clean,dictation-osd-theme} \
-   ~/.config/systemd/user/{voxtype.service,dictation-osd-theme.path,dictation-osd-theme.service} \
+systemctl --user disable --now dictation-osd-theme.path dictation-hud
+rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge,dictation-agent,dictation-clean,dictation-osd-theme,dictation-status,dictation-cancel} \
+   ~/.config/systemd/user/{voxtype.service,dictation-osd-theme.path,dictation-osd-theme.service,dictation-hud.service} \
    ~/.local/share/applications/dictation-{toggle,clean,agent,cancel,remind}.desktop
-rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and models
+rm -r ~/.config/voxtype ~/.local/share/voxtype ~/.local/share/agent-kit/dictation-hud   # config, models, HUD
 ```
 
 To free the shortcuts, remove them in System Settings → Keyboard → Shortcuts → Claude Code, Ask Claude and Copy Text from Screen.

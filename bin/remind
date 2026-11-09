@@ -158,12 +158,17 @@ case ${1:-} in
         # a scratch file (see the Meta+N launcher), never to the screen.
         text=$(cat)
         out=$(mktemp)
+        hud="$HOME/.local/bin/dictation-status"
+        [ -x "$hud" ] || hud=:
+        "$hud" stage claude "Reading the time…"
         if set_from_text "$text" >"$out"; then
+            "$hud" result ok "Reminder · $(when_label "$REMINDER_AT")"
             # Confirmation with Cancel, in its own unit so voxtype isn't kept
             # waiting on this hook's output.
             systemd-run --user --quiet --collect --unit="$PREFIX-confirm-$REMINDER_ID" \
                 "$HOME/.local/bin/remind" --confirm "$REMINDER_ID" "$(<"$out")"
         else
+            "$hud" result error "Reminder not set"
             note normal "Reminder not set" "$(<"$out")"
         fi
         cat "$out"; rm -f "$out"

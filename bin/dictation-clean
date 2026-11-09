@@ -22,8 +22,21 @@ For continuity only (do not repeat it), the previous dictation was:
 $VOXTYPE_CONTEXT"
 fi
 
+status="$HOME/.local/bin/dictation-status"
+"$status" stage claude "Claude is tidying…"
+
 cd "${XDG_RUNTIME_DIR:-/tmp}" || exit 1
-printf '%s' "$text" | timeout "${DICTATION_CLEAN_TIMEOUT:-15}" \
+out=$(printf '%s' "$text" | timeout "${DICTATION_CLEAN_TIMEOUT:-15}" \
     claude -p --model "${DICTATION_CLEAN_MODEL:-haiku}" --tools "" \
     --no-session-persistence --strict-mcp-config --setting-sources "" \
-    --system-prompt "$system"
+    --system-prompt "$system")
+rc=$?
+if [ $rc -eq 0 ] && [ -n "${out//[[:space:]]/}" ]; then
+    "$status" result ok "Cleaned up"
+    printf '%s' "$out"
+else
+    # voxtype types the raw transcription when this hook fails.
+    [ $rc -eq 124 ] && why="timed out" || why="failed"
+    "$status" result warn "Typed as spoken (cleanup $why)"
+    exit 1
+fi

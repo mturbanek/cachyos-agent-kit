@@ -1,0 +1,18 @@
+#!/bin/bash
+# Tell the dictation HUD (the captions around the Voxtype orb) what the
+# dictation scripts are doing. Writes one small JSON file that the HUD watches:
+#
+#   dictation-status stage claude "Claude is tidying…"   a step after Whisper
+#   dictation-status result ok|warn|muted|error "text"   flash a result
+#
+# Never fails the caller: a missing HUD or a write error is ignored.
+
+[ $# -ge 3 ] || exit 0
+dir=${XDG_RUNTIME_DIR:-/run/user/$UID}/agent-kit
+mkdir -p "$dir" 2>/dev/null || exit 0
+tmp=$(mktemp "$dir/.dictation-status.XXXXXX" 2>/dev/null) || exit 0
+jq -nc --argjson seq "$(date +%s%3N)" --arg what "$1" --arg kind "$2" --arg text "$3" \
+    'if $what == "stage" then {seq: $seq, stage: $kind, text: $text}
+     else {seq: $seq, stage: "result", kind: $kind, text: $text} end' >"$tmp" 2>/dev/null &&
+    mv -f "$tmp" "$dir/dictation-status.json" 2>/dev/null || rm -f "$tmp"
+exit 0

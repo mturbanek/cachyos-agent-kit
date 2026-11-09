@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.0 — 2026-11-08
+- Dictation HUD (`dictation-hud.service`): a click-through Quickshell overlay
+  around Voxtype's orb, separate from Voxtype's own files. A mode badge
+  (Dictate / Clean up / Ask Claude / Reminder) that follows the profile
+  Voxtype will use; an elapsed timer and a bezel that fills toward
+  `max_duration_secs`, amber with 30 s left and red for the last 10;
+  a spinner and "Claude is tidying…" while a Claude step runs (Voxtype
+  reports that as still transcribing); and a short result caption
+  ("Cleaned up", "Typed as spoken (cleanup timed out)", "Nothing heard",
+  "Cancelled", "Opening Claude Code…", "Reminder · Fri 9:00 AM").
+- New `dictation-status` (scripts report steps and results to the HUD) and
+  `dictation-cancel` (Meta+Shift+Z, so a cancel shows as one).
+
 ## 1.9.0 — 2026-11-08
 - Lighting cues (optional, `rgb/install.sh`): the `rgb-cues` user service
   drives OpenRGB devices through a standard-library SDK client. Red breathing
