@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.0 — 2026-11-11
+Voice is now part of the launcher; the separate dictation add-on is gone.
+- `dictation/` is now `voice/`: `voice/install.sh` installs Voxtype as a
+  headless speech engine for the launcher's `Alt+Z` (no overlay, no beeps,
+  no hotkeys, nothing typed). Re-running it on a machine with the old
+  add-on unbinds its keys and removes its units, overlays and helpers.
+- Removed: the `Meta+Z` / `Meta+Ctrl+Z` / `Meta+Alt+Z` / `Meta+Shift+Z`
+  dictation keys, spoken reminders (`Meta+N`, `remind --from-voice`),
+  Voxtype's orb overlay, the dictation HUD, `dictation-osd-theme`,
+  `dictation-status`, `dictation-clean`, `dictation-agent`,
+  `dictation-cancel`, and the red/amber dictation lighting scenes.
+  `remind` still works typed.
+- The launcher reads its colors from kdeglobals itself (accent, text,
+  muted, and the negative color for listening) and follows scheme changes
+  live, instead of the theme file the dictation overlay wrote.
+- `./install.sh` now sets up ydotool (with the wait-for-uinput drop-in)
+  when the package is installed, since the launcher's paste uses it.
+- Voxtype config v7: osd off, output to clipboard only as a fallback, 60 s
+  max, no profiles; the soft "subtle" tones stay on for mic open and close.
+- Sounds: the launcher plays Plasma's `completion-success` tone when the
+  transcript arrives and `completion-partial` when nothing was heard
+  (`AGENT_LAUNCHER_SOUNDS=0` mutes them).
+- Measured: one Quickshell process instead of three (about 300 MB less
+  RAM), and no overlay costs while listening (Voxtype's orb used ~14% of a
+  core and ~170 MB of VRAM while recording).
+
 ## 1.17.2 — 2026-11-11
 - kde-tiling: starting dictation reflowed every tiled window. KWin reports
   Quickshell's layer surfaces (Voxtype's orb, the dictation HUD) as normal

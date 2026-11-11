@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Light cues on the keyboard and case through OpenRGB's SDK server.
 
-States (stay on until cleared, highest first):
-  dictation  keyboard breathes red while Voxtype records, solid amber while
-             it transcribes (read from $XDG_RUNTIME_DIR/voxtype/state)
+States (stay on until cleared):
   reminder   keyboard and motherboard breathe amber while a reminder is up
 Short effects (play over the current state, then hand back):
   claude-done      two soft pulses in the Plasma accent color
@@ -35,7 +33,6 @@ from openrgb_sdk import Client, rgb  # noqa: E402
 
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 SOCKET = RUNTIME / "agent-kit/rgb.sock"
-VOXTYPE_STATE = RUNTIME / "voxtype/state"
 def openrgb_port():
     try:
         import json
@@ -203,18 +200,9 @@ def main():
                 elif cue == "reload":
                     fx = effects(accent())
 
-            try:
-                voxtype = VOXTYPE_STATE.read_text().strip()
-            except OSError:
-                voxtype = "idle"
-
             if effect and time.monotonic() - effect[1] > fx[effect[0]][0]:
                 effect = None
-            if voxtype == "recording":
-                scene = "dictation-recording"
-            elif voxtype == "transcribing":
-                scene = "dictation-transcribing"
-            elif effect:
+            if effect:
                 scene = effect[0]
             elif reminders:
                 scene = "reminder"
@@ -228,10 +216,6 @@ def main():
                     lights.snapshot()
                 if scene is None:
                     lights.restore()
-                elif scene == "dictation-recording":
-                    lights.hardware(lights.pick(KEYBOARD), ("Breathing",), RED)
-                elif scene == "dictation-transcribing":
-                    lights.hardware(lights.pick(KEYBOARD), ("Solid Color", "Static"), AMBER)
                 elif scene == "reminder":
                     lights.hardware(lights.pick(KEYBOARD + CASE), ("Breathing",), AMBER)
                 else:

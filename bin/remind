@@ -1,5 +1,5 @@
 #!/bin/bash
-# Desktop reminders, typed or spoken.
+# Desktop reminders.
 #
 #   remind 25 check the oven             in 25 minutes
 #   remind 1h30m stretch                 in 1 h 30 min (also 90s, 2h)
@@ -7,10 +7,6 @@
 #   remind tomorrow at 9 renew the domain   anything else: Claude reads it
 #   remind friday check for updates      a day alone means 09:00 (REMIND_DEFAULT_TIME)
 #   remind list | remind cancel <id|all>
-#
-# Meta+N records a spoken reminder ("in twenty minutes check the oven",
-# "Friday at 3 pm send the invoice"): voxtype's "remind" profile pipes the
-# transcription to `remind --from-voice`, which never types anything.
 #
 # Each reminder is a transient systemd user timer on the wall clock, so one
 # that comes due while the PC sleeps fires right after it wakes. Reminders
@@ -153,36 +149,9 @@ case ${1:-} in
             schedule $(( $(date +%s) + 600 )) "$msg" >/dev/null
         fi
         ;;
-    --from-voice)
-        # voxtype post-process hook: transcription on stdin. Its output goes to
-        # a scratch file (see the Meta+N launcher), never to the screen.
-        text=$(cat)
-        out=$(mktemp)
-        hud="$HOME/.local/bin/dictation-status"
-        [ -x "$hud" ] || hud=:
-        "$hud" stage claude "Reading the time…"
-        if set_from_text "$text" >"$out"; then
-            "$hud" result ok "Reminder · $(when_label "$REMINDER_AT")"
-            # Confirmation with Cancel, in its own unit so voxtype isn't kept
-            # waiting on this hook's output.
-            systemd-run --user --quiet --collect --unit="$PREFIX-confirm-$REMINDER_ID" \
-                "$HOME/.local/bin/remind" --confirm "$REMINDER_ID" "$(<"$out")"
-        else
-            "$hud" result error "Reminder not set"
-            note normal "Reminder not set" "$(<"$out")"
-        fi
-        cat "$out"; rm -f "$out"
-        ;;
-    --confirm)
-        choice=$(note normal "Reminder set" "${3#Reminder set for }" --action=cancel="Cancel" --wait)
-        if [ "$choice" = cancel ] && cancel "$2" >/dev/null; then
-            note low "Reminder cancelled" "${3#*: }"
-        fi
-        exit 0   # a dismissed or expired notification isn't a failure
-        ;;
     list|ls|"") list ;;
     cancel|rm) cancel "${2:-}" ;;
-    -h|--help) sed -n '2,19s/^# \{0,1\}//p' "$0" ;;
+    -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$0" ;;
     *)
         if set_from_text "$*"; then :; else exit 1; fi
         ;;

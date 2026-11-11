@@ -5,11 +5,11 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
 - **Launcher:** `Meta+Space` opens a keyboard-first, frosted-glass launcher: apps ranked by match and how often you use them, inline math, `?` for quick Claude answers right in the launcher, `=` for qalc conversions, `>` to run a command, `v` for clipboard history, `:` for emoji, home controls, and lock/sleep/restart/shut down/log out.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
-- **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`, or press `Meta+N` and just say it (with the dictation add-on).
+- **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`.
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
-- **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
-- **Lighting cues (optional):** with OpenRGB, `rgb/install.sh` makes your keyboard and case react: red breathing while dictation listens, amber while a reminder waits, a soft accent pulse when a long Claude turn finishes, a rainbow sweep after a clean update.
+- **Voice input (optional):** `voice/install.sh` adds speech to the launcher with Voxtype (Whisper on the GPU, fully local): press `Alt+Z` in Meta+Space and say "open Firefox", "ask Claude why …" or "what's 12 times 3".
+- **Lighting cues (optional):** with OpenRGB, `rgb/install.sh` makes your keyboard and case react: amber while a reminder waits, a soft accent pulse when a long Claude turn finishes, a rainbow sweep after a clean update, a ripple when the launcher opens something.
 - **Weekly health check:** every Sunday, a one-line verdict on the past week (failed units, crashes, suspends that never woke, disks, temperatures, SMART, updates, `.pacnew` files, backups), with **Review with Claude**.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
@@ -75,19 +75,19 @@ This endpoint is undocumented and may change.
 | `tv off`, `tv on` | the TV, when [lgtv-sleep](https://github.com/mturbanek/lgtv-sleep) is installed |
 | `lights purple`, `lights off`, `lights on` | case and keyboard lighting (needs the RGB add-on); also `lights #ff8800` and OpenRGB profile names |
 | `nas` | opens `/mnt/nas` |
-| `Alt+Z` or the mic | speak instead of typing (with the dictation add-on) |
+| `Alt+Z` or the mic | speak instead of typing (with `voice/install.sh`) |
 
 `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs. The footer shows what the keys do right now. A prefix (`?`, `=`, `>`, `:`, `v `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps.
 
-**Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session, like the dictation cleanup) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
+**Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
 
-**Pasting:** clipboard and emoji rows go on both the clipboard and the primary selection, then `launcher-paste` sends `Shift+Insert` through ydotool once focus is back in your window. `Shift+Insert` pastes the clipboard in Qt, GTK, Firefox and Chromium apps and the primary selection in terminals, so the same key works everywhere. It needs `ydotool` (the dictation add-on sets it up); without it, use `Shift+Enter` and paste yourself.
+**Pasting:** clipboard and emoji rows go on both the clipboard and the primary selection, then `launcher-paste` sends `Shift+Insert` through ydotool once focus is back in your window. `Shift+Insert` pastes the clipboard in Qt, GTK, Firefox and Chromium apps and the primary selection in terminals, so the same key works everywhere. It needs `ydotool` (`./install.sh` enables its service when the package is installed); without it, use `Shift+Enter` and paste yourself.
 
 **Lights:** `lights` (also usable from a terminal: `lights list`) sets every OpenRGB device to one color through the SDK server, for this session only. `lights on` loads OpenRGB's startup profile, and waking from sleep does the same.
 
-**Voice:** press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. What you said lands in the search box; nothing runs until you press `Enter`. `Esc` cancels the recording. Phrases are mapped to the prefixes: "ask Claude …" or "hey Claude …" becomes `? …`; "what's 12 times 3", "convert 100 dollars in euros", or anything starting with a number becomes `= …` with spoken operators turned into symbols; "open Steam" (or just "Steam") **opens Steam right away**: a spoken app name runs without `Enter` when the match is clear. With "open", "launch" or "start" a word-start match is enough; a bare name has to match the start of one app's name with no close runner-up ("settings" waits for you to pick). Only apps are opened this way; system actions like sleep or shut down always wait for `Enter`. The name shows for a third of a second first, and pressing any key cancels. Type `?`, `=` or `>` first to put what you say straight into that mode. `agent-launcher voice` opens the launcher already listening; bind it in System Settings → Shortcuts if you want a key for that. It uses the same Voxtype daemon as `Meta+Z`, so the orb and HUD show while you speak.
+**Voice:** press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. What you said lands in the search box; apart from clearly named apps (below), nothing runs until you press `Enter`. `Esc` cancels the recording. Phrases are mapped to the prefixes: "ask Claude …" or "hey Claude …" becomes `? …`; "what's 12 times 3", "convert 100 dollars in euros", or anything starting with a number becomes `= …` with spoken operators turned into symbols; "open Steam" (or just "Steam") **opens Steam right away**: a spoken app name runs without `Enter` when the match is clear. With "open", "launch" or "start" a word-start match is enough; a bare name has to match the start of one app's name with no close runner-up ("settings" waits for you to pick). Only apps are opened this way; system actions like sleep or shut down always wait for `Enter`. The name shows for a third of a second first, and pressing any key cancels. Type `?`, `=` or `>` first to put what you say straight into that mode. `agent-launcher voice` opens the launcher already listening; bind it in System Settings → Shortcuts if you want a key for that. Level bars replace the mic while you speak; a soft tone marks the mic opening and closing, and Plasma's completion sound plays when the transcript is in (`AGENT_LAUNCHER_SOUNDS=0` in the service's environment mutes the launcher's). It needs `voice/install.sh` (Voxtype, local Whisper).
 
-It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme when the dictation add-on is installed.
+It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme and accent color, live.
 
 ## Tiling (opt-in)
 
@@ -133,7 +133,7 @@ remind list
 remind cancel <id|all>
 ```
 
-With the dictation add-on, press `Meta+N`, say the reminder ("in twenty minutes check the oven", "tomorrow morning call mom"), and press `Meta+N` again. Nothing is typed: a notification confirms the time and message, with **Cancel**. Any mention of when is enough: a day alone ("on Friday", "the 15th") means 9:00 that day, "this weekend" means Saturday, "next week" means Monday, "end of the month" means the last day, and "later" means about three hours from now. A time without a message ("set a timer for five minutes") becomes a timer. Only when nothing says when does it ask you to say it again.
+Anything `remind` can't parse itself ("tomorrow at 9", "friday", "end of the month") goes to Claude Haiku to read the time: a day alone means 9:00 that day, "this weekend" means Saturday, "next week" means Monday, and "later" means about three hours from now.
 
 The reminder pops up as a notification that stays on screen, with **Snooze 10 min** and **Done**. Each reminder is a systemd user timer on the wall clock, so one that comes due while the PC is asleep fires right after it wakes. Reminders don't survive a reboot or logout.
 
@@ -175,47 +175,23 @@ The notification gives the count and the top three; **Review with Claude** runs 
 - Hide recurring harmless findings: add a regex to `~/.config/agent-kit/health-noise`. `/review-health` offers to do this.
 - Turn off: `systemctl --user disable --now health-check.timer`
 
-## Dictation (optional)
+## Voice input (optional)
 
 ```sh
-dictation/install.sh        # safe to re-run; upgrades its own config (keeps a .bak)
+voice/install.sh        # run ./install.sh first; safe to re-run
 ```
 
-| Key | Does | Override with |
-|---|---|---|
-| `Meta+Z` | type what you say at the cursor | `DICTATION_SHORTCUT` |
-| `Meta+Ctrl+Z` | same, but Claude Haiku tidies grammar and filler first (~1.5 s) | `DICTATION_CLEAN_SHORTCUT` |
-| `Meta+Alt+Z` | open Claude Code with what you said as the prompt | `DICTATION_AGENT_SHORTCUT` |
-| `Meta+Shift+Z` | throw the current recording away | `DICTATION_CANCEL_SHORTCUT` |
-| `Meta+N` | speak a reminder (see [Reminders](#reminders)) | `DICTATION_REMIND_SHORTCUT` |
+Adds speech to the launcher: in Meta+Space press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. See [Launcher](#launcher) for what you can say. Everything runs locally.
 
 What the installer does:
-- Installs `ydotool`, `wl-clipboard` and `quickshell` with sudo, the only root step.
-- Downloads Voxtype's Vulkan build and its Quickshell overlay (plus the overlay's QML files from the signed source archive), and checks each one's GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
-- Writes `~/.config/voxtype/config.toml` (only if missing) and downloads whisper `large-v3-turbo` (~1.6 GB).
-- Enables `ydotool` and `voxtype` user services and binds the shortcut.
+- Downloads Voxtype's Vulkan build and checks its GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
+- Writes `~/.config/voxtype/config.toml` (upgrading its own older versions, with a backup in `~/.local/state/agent-kit/backups/`) and downloads whisper `large-v3-turbo` (~1.6 GB).
+- Enables the `voxtype` user service. Voxtype runs headless: no overlay, no hotkeys, nothing typed. The launcher starts and stops recordings and reads the transcript from a file.
+- Upgrading from the old dictation add-on removes its hotkeys (`Meta+Z` family, `Meta+N`), its overlays (Voxtype's orb and the HUD) and their helper scripts.
 
-**Using it:** press the key, speak, press it again. Recording is a toggle because KWin shortcuts don't report key releases. A beep and a glowing orb in your Plasma accent color mean the mic is live: the ring swells as you speak, and the mic turns into an hourglass while it transcribes. Music and videos pause while you talk.
-
-- **Say "submit"** at the end to press Enter after the text is typed (handy for chat boxes and Claude prompts).
 - **Silence is dropped:** a recording with no speech is discarded instead of letting Whisper invent text.
 - **Word fixes:** add words Whisper keeps getting wrong to `replacements` under `[text]` in the config.
-- **Claude cleanup** (`Meta+Ctrl+Z`) runs `claude -p` with Haiku, no tools, no MCP servers and no saved session. It's told the text is dictation, never a message, so it won't answer a question you dictate. If it fails or takes longer than 15 s, the raw text is typed. It uses your Claude plan.
-- **Voice prompt** (`Meta+Alt+Z`) leaves the text on the clipboard too, so nothing is typed into the window you were in.
-
-**Typing:** KWin doesn't implement the virtual-keyboard protocol, so `wtype` can't type there. `ydotool` types through `/dev/uinput`, which logind already lets the active desktop user open (uaccess), so you don't need to join the `input` group. If typing fails, the text goes to the clipboard instead.
-
-**VRAM:** the model stays loaded on the GPU (~1.6 GB). To free that between recordings, set `on_demand_loading = true` in the config; each recording then waits briefly for the model to load.
-
-**Overlay colors** come from your KDE color scheme: `dictation-osd-theme` writes them to `~/.config/voxtype/osd/plasma/`, and a watcher re-runs it (and restarts voxtype) when you change the scheme or accent color. The orb's look is the `[osd]` section of the config.
-
-**HUD around the orb** (`dictation-hud`, a separate click-through Quickshell overlay, so Voxtype upgrades don't touch it):
-- **Mode badge** above the orb: Dictate, Clean up, Ask Claude or Reminder. It follows the profile Voxtype will actually use, so starting with `Meta+Z` and stopping with `Meta+Ctrl+Z` shows Clean up.
-- **Timer and limit bezel:** elapsed time below the orb, and a ring that fills toward `max_duration_secs`. It turns amber with 30 s left (the caption switches to "0:30 left") and red for the last 10 s.
-- **Working step:** a spinner, and "Claude is tidying…" or "Reading the time…" once Whisper is done and Claude takes over.
-- **Result:** a short caption afterwards, such as "Cleaned up", "Typed as spoken (cleanup timed out)", "Nothing heard", "Cancelled", "Opening Claude Code…" or "Reminder · Fri 9:00 AM".
-
-The scripts report to it with `dictation-status stage|result …`, which writes `$XDG_RUNTIME_DIR/agent-kit/dictation-status.json`.
+- **VRAM:** the model stays loaded on the GPU (~1.6 GB) so answers come back right away. To free it between uses, set `on_demand_loading = true` under `[whisper]`; each recording then waits for the model to load.
 
 Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
 
@@ -227,13 +203,11 @@ rgb/install.sh        # no root; safe to re-run
 
 | When | Lights |
 |---|---|
-| Dictation is listening | keyboard breathes red |
-| Dictation is transcribing | keyboard solid amber |
 | A reminder is on screen | keyboard and case breathe amber until you click it |
 | A Claude Code turn of 45 s or more finishes | two soft pulses in your Plasma accent color |
 | An update finished | clean: a slow rainbow sweep; needs a look: amber pulses; problems: red double flashes |
 
-`rgb-cues` is a small user service that talks to OpenRGB's SDK server through its own standard-library client (`openrgb_sdk.py`). Before the first cue it saves every device's mode and colors, and puts them back exactly when nothing is active. Modes are switched for the session only and never saved to the devices' flash. Dictation outranks a reminder; short effects play over either and hand back.
+`rgb-cues` is a small user service that talks to OpenRGB's SDK server through its own standard-library client (`openrgb_sdk.py`). Before the first cue it saves every device's mode and colors, and puts them back exactly when nothing is active. Modes are switched for the session only and never saved to the devices' flash. Short effects play over a waiting reminder and hand back.
 
 The installer:
 - turns on OpenRGB's SDK server at login, bound to 127.0.0.1, through OpenRGB's own autostart "custom arguments" setting (backing up `OpenRGB.json`), and restarts OpenRGB once if needed
@@ -265,15 +239,12 @@ rm ~/.local/bin/{rgb-cues,rgb-cue,claude-turn-cue,lights} ~/.config/systemd/user
 rm -r ~/.claude/skills/{diagnose-crash,review-update,review-health} ~/.local/state/agent-kit ~/.cache/agent-kit
 ```
 
-Dictation:
+Voice input:
 
 ```sh
-systemctl --user disable --now voxtype ydotool
-systemctl --user disable --now dictation-osd-theme.path dictation-hud
-rm ~/.local/bin/{voxtype,voxtype-osd,voxtype-osd-quickshell,voxtype-audio-bridge,dictation-agent,dictation-clean,dictation-osd-theme,dictation-status,dictation-cancel} \
-   ~/.config/systemd/user/{voxtype.service,dictation-osd-theme.path,dictation-osd-theme.service,dictation-hud.service} \
-   ~/.local/share/applications/dictation-{toggle,clean,agent,cancel,remind}.desktop
-rm -r ~/.config/voxtype ~/.local/share/voxtype ~/.local/share/agent-kit/dictation-hud   # config, models, HUD
+systemctl --user disable --now voxtype
+rm ~/.local/bin/voxtype ~/.config/systemd/user/voxtype.service
+rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and model
 ```
 
 To free the shortcuts, remove them in System Settings → Keyboard → Shortcuts → Claude Code, Ask Claude and Copy Text from Screen.

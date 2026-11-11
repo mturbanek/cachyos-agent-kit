@@ -8,8 +8,8 @@
 #   - adds two Claude Code hooks (UserPromptSubmit, Stop) to ~/.claude/settings.json,
 #     backing it up first, so long Claude turns pulse the lights when they finish
 #
-# Remind, update-check and dictation already send their cues; they do nothing
-# while rgb-cues isn't running.
+# Remind, update-check, the health check and the launcher already send their
+# cues; they do nothing while rgb-cues isn't running.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

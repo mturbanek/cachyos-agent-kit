@@ -1,28 +1,29 @@
-# Voxtype config written by cachyos-agent-kit (dictation/install.sh).
-# agent-kit-config-version: 5
-# Full reference: `voxtype config`, or docs/USER_MANUAL.md upstream.
-# Restart after changes: systemctl --user restart voxtype
+# Voxtype config written by cachyos-agent-kit (voice/install.sh).
+# agent-kit-config-version: 7
+# Voxtype is only the speech engine for the launcher's voice input (Alt+Z in
+# Meta+Space). The launcher shows when it's listening; Voxtype draws nothing,
+# types nothing and has no hotkeys of its own.
+# Full reference: `voxtype config`. Restart after changes: systemctl --user restart voxtype
 
 engine = "whisper"
 state_file = "auto"
 
 [hotkey]
-# KWin shortcuts send no key-release events, so recording is a toggle bound
-# in KDE (Meta+Z → `voxtype record toggle`), not Voxtype's own evdev hotkey,
-# which would need the input group.
+# The launcher starts and stops recordings (`voxtype record toggle --file=…`).
 enabled = false
 mode = "toggle"
 
 [audio]
 device = "default"
 sample_rate = 16000
-# Long enough to dictate a whole prompt.
-max_duration_secs = 180
+# Launcher commands and questions are short.
+max_duration_secs = 60
 # Pause Spotify, browser video and other MPRIS players while you talk.
 pause_media = true
 
 [audio.feedback]
-# Start/stop beeps, so you know whether it's listening.
+# A soft tone when the mic opens and when it closes. The launcher adds a
+# third when the transcript arrives (Plasma's "completion-success" sound).
 enabled = true
 theme = "subtle"
 
@@ -35,134 +36,31 @@ language = "en"
 translate = false
 on_demand_loading = false
 # Spelling hints for words Whisper would otherwise guess at.
-initial_prompt = "Claude, Claude Code, KDE Plasma, KWin, CachyOS, Limine, pacman, systemd, kitty, fish, Dolphin, NVIDIA, GitHub."
+initial_prompt = "Claude, Claude Code, KDE Plasma, KWin, CachyOS, Limine, pacman, systemd, kitty, fish, Dolphin, NVIDIA, GitHub, Firefox, Steam."
 
 [output]
-mode = "type"
-# KWin has no virtual-keyboard protocol (so no wtype). ydotool types through
-# /dev/uinput, which the desktop user can already open via uaccess.
-driver_order = ["ydotool", "clipboard"]
-fallback_to_clipboard = true
-type_delay_ms = 0
+# The launcher always passes --file, so nothing is ever typed. Clipboard is
+# only the fallback if someone runs `voxtype record toggle` by hand.
+mode = "clipboard"
+driver_order = ["clipboard"]
 
 [output.notification]
-# The on-screen overlay below shows when the mic is live, so no popups.
 on_recording_start = false
 on_recording_stop = false
 on_transcription = false
 
 [osd]
-# On-screen mic visualizer while recording: a frameless glass orb in your
-# Plasma accent color, drawn by Quickshell (voxtype-osd-quickshell). Colors
-# come from the "plasma" style package that dictation-osd-theme writes from
-# kdeglobals; re-run it after changing your color scheme.
-enabled = true
-frontend = "quickshell"
-style = "plasma"
-palette = "package"
-layout = "orb"
-position = "bottom-center"
-top_margin = 0.80
-
-[osd.frame]
-# The orb layout's frame is a circle; "surface" makes it frosted glass.
-background = "surface"
-border = "none"
-glow = true
-halo = true
-
-# Soft dark backdrop so the orb reads on bright wallpapers.
-[[osd.visual.layers]]
-type = "shadow"
-source = "peak"
-color = "background"
-order = -20
-gain = 1.3
-opacity = 0.85
-radius = 0.70
-
-# Accent wash that brightens as you speak.
-[[osd.visual.layers]]
-type = "pulse"
-source = "rms"
-color = "accent"
-order = 10
-gain = 2.0
-opacity = 0.20
-radius = 84
-speed = 0.8
-
-# Hero ring: breathes at rest, swells with your voice.
-[[osd.visual.layers]]
-type = "ring"
-source = "peak"
-color = "accent"
-order = 20
-gain = 2.6
-opacity = 1.0
-radius = 5
-base_scale = 0.30
-response_scale = 0.11
-response_curve = 0.55
-breath_scale = 0.02
-max_scale = 0.43
-speed = 1.0
-
-# Thin inner tracker, out of phase with the hero ring.
-[[osd.visual.layers]]
-type = "ring"
-source = "peak"
-color = "foreground"
-order = 30
-gain = 1.8
-opacity = 0.45
-radius = 2
-base_scale = 0.24
-response_scale = 0.08
-response_curve = 0.6
-breath_scale = 0.015
-max_scale = 0.32
-speed = 1.45
-
-# Mic glyph (an hourglass while transcribing), in the state color.
-[[osd.visual.layers]]
-type = "icon"
-source = "rms"
-order = 40
-gain = 0.30
-opacity = 0.95
+# No overlay: the launcher has its own listening UI.
+enabled = false
 
 [text]
-# End a dictation with the word "submit" to press Enter after typing it.
-smart_auto_submit = true
+smart_auto_submit = false
 filter_filler_words = true
 # Fixes for words Whisper mishears (case-insensitive). Add your own.
 replacements = { "cachy os" = "CachyOS", "cashy os" = "CachyOS", "k win" = "KWin", "vox type" = "Voxtype", "lemon bootloader" = "Limine bootloader" }
 
 [vad]
-# Throw away recordings with no speech, so an accidental Meta+Z doesn't make
-# Whisper invent "Thank you for watching." Energy detection needs no model.
+# Throw away recordings with no speech, so Whisper doesn't invent "Thank you
+# for watching." Energy detection needs no model.
 enabled = true
 backend = "energy"
-
-# Profiles, each bound to its own shortcut by dictation/install.sh.
-
-# Meta+Alt+Z: open Claude Code with what you said as the prompt. Output goes to
-# the clipboard, so nothing is typed into the current window.
-[profiles.agent]
-post_process_command = "~/.local/bin/dictation-agent"
-post_process_timeout_ms = 5000
-output_mode = "clipboard"
-
-# Meta+N: a spoken reminder ("in 20 minutes check the oven"). `remind`
-# schedules it and shows a confirmation; the Meta+N launcher writes the text
-# to a scratch file, so nothing is typed.
-[profiles.remind]
-post_process_command = "~/.local/bin/remind --from-voice"
-post_process_timeout_ms = 25000
-
-# Meta+Ctrl+Z: Claude Haiku tidies grammar and filler before typing (~1.5 s).
-# On failure or timeout the raw transcription is typed.
-[profiles.clean]
-post_process_command = "~/.local/bin/dictation-clean"
-post_process_timeout_ms = 20000

@@ -1,5 +1,5 @@
-// agent-kit launcher: a keyboard-first app launcher in Quickshell, themed from the
-// same palette as the dictation HUD (dictation-osd-theme -> kdeglobals).
+// agent-kit launcher: a keyboard-first app launcher in Quickshell, themed from
+// the Plasma color scheme (kdeglobals, followed live).
 //
 //   (text)      apps, ranked by fuzzy match + how often you open them;
 //               plain arithmetic is answered inline (Enter copies it)
@@ -13,7 +13,7 @@
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
 //   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
-//   Alt+Z (or the mic)  speak instead of typing (dictation add-on)
+//   Alt+Z (or the mic)  speak instead of typing (voice add-on: voice/install.sh)
 //
 // Voice: "open firefox" (or launch/start) or just "firefox" opens the app
 // right away when the match is clear; anything else lands in the box.
@@ -44,28 +44,33 @@ ShellRoot {
     property var history: ({})      // desktop id -> { n: count, t: last ms }
     property var kdeUsage: ({})     // desktop id -> KDE activity score (decays over time)
     property string calcOut: ""     // qalc / inline arithmetic result
-    property var style: ({})
 
-    // ---- palette ------------------------------------------------------------
-    function pal(role, fallback) {
-        const c = style && style.colors ? style.colors[role] : undefined;
-        if (!c) return fallback;
-        const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(c);
-        if (m) return Qt.rgba(m[1] / 255, m[2] / 255, m[3] / 255, m[4] === undefined ? 1 : Number(m[4]));
-        return c;
-    }
-    property color cAccent: "#3DAEE9"
-    property color cFg: "#FCFCFC"
-    property color cMuted: Qt.rgba(0.63, 0.66, 0.69, 0.8)
-    onStyleChanged: {
-        cAccent = pal("accent", "#3DAEE9");
-        cFg = pal("foreground", "#FCFCFC");
-        cMuted = pal("muted", Qt.rgba(0.63, 0.66, 0.69, 0.8));
-        cRec = pal("error", "#DA4453");
-    }
+    // ---- palette: from the Plasma color scheme (kdeglobals) -------------------
+    // Breeze Dark values stand in for anything the scheme doesn't set.
+    property color cAccent: "#3DAEE9"           // [General] AccentColor, else the selection color
+    property color cFg: "#FCFCFC"               // [Colors:View] ForegroundNormal
+    property color cMuted: Qt.rgba(0.63, 0.66, 0.69, 0.7)   // ForegroundInactive at 70%
+    property color cRec: "#DA4453"              // ForegroundNegative: listening red
     // Translucent: KWin blurs what's behind the card (BackgroundEffect below).
     readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.80)
-    property color cRec: "#DA4453"              // recording red, as on the dictation HUD
+    function iniValue(text, section, key) {
+        const start = text.indexOf("[" + section + "]\n");
+        if (start < 0) return "";
+        const body = text.slice(start + section.length + 3).split(/\n\[/)[0];
+        const m = new RegExp("^" + key + "=(.*)$", "m").exec(body);
+        return m ? m[1].trim() : "";
+    }
+    function rgbOf(v, alpha) {
+        const c = (v || "").split(",").map(Number);
+        return c.length >= 3 && c.every(n => !isNaN(n)) ? Qt.rgba(c[0] / 255, c[1] / 255, c[2] / 255, alpha) : null;
+    }
+    function applyScheme(text) {
+        cAccent = rgbOf(iniValue(text, "General", "AccentColor"), 1)
+               || rgbOf(iniValue(text, "Colors:Selection", "BackgroundNormal"), 1) || "#3DAEE9";
+        cFg = rgbOf(iniValue(text, "Colors:View", "ForegroundNormal"), 1) || "#FCFCFC";
+        cMuted = rgbOf(iniValue(text, "Colors:View", "ForegroundInactive"), 0.7) || Qt.rgba(0.63, 0.66, 0.69, 0.7);
+        cRec = rgbOf(iniValue(text, "Colors:View", "ForegroundNegative"), 1) || "#DA4453";
+    }
 
     // Each mode tints the card: border, glow, highlight, chip. Apps keep the
     // Plasma accent; the others get their own so you can tell at a glance.
@@ -89,7 +94,7 @@ ShellRoot {
     readonly property string glyphFont: "MesloLGL Nerd Font Propo"
     readonly property string emojiFont: "Noto Color Emoji"
 
-    // Motion off when Plasma's animation speed is set to instant.
+    // Colors, and motion off when Plasma's animation speed is set to instant.
     property bool motion: true
     FileView {
         path: root.home + "/.config/kdeglobals"
@@ -97,17 +102,11 @@ ShellRoot {
         printErrors: false
         onFileChanged: reload()
         onLoaded: {
-            const m = /^AnimationDurationFactor=([\d.]+)/m.exec(text());
+            const t = text();
+            const m = /^AnimationDurationFactor=([\d.]+)/m.exec(t);
             root.motion = !m || Number(m[1]) > 0;
+            root.applyScheme(t);
         }
-    }
-
-    FileView {
-        path: root.rt + "/voxtype/quickshell-style.json"
-        watchChanges: true
-        printErrors: false
-        onFileChanged: reload()
-        onLoaded: { try { root.style = JSON.parse(text()); } catch (e) {} }
     }
 
     FileView {
@@ -270,11 +269,12 @@ ShellRoot {
     }
 
     // ---- voice (Alt+Z) ------------------------------------------------------
-    // Records through the dictation add-on's Voxtype daemon, but writes the
+    // Records through the voice add-on's Voxtype daemon, which writes the
     // transcript to a file instead of typing it, then puts it in the search
     // box (mapped: "ask Claude …" -> "? …", "what's 12 times 3" -> "= 12 * 3",
-    // "open firefox" -> "firefox"). Nothing runs until you press Enter. Typing
-    // a prefix first ("?", "=", ">") and then speaking keeps that prefix.
+    // "open firefox" -> "firefox"). A clearly named app opens by itself (see
+    // voicePick); everything else waits for Enter. Typing a prefix first
+    // ("?", "=", ">") and then speaking keeps that prefix.
     readonly property string voxtype: home + "/.local/bin/voxtype"
     readonly property string voiceFile: rt + "/agent-kit/launcher-voice.txt"
     property bool hasVoice: false
@@ -316,10 +316,18 @@ ShellRoot {
         onTriggered: {
             if (!root.listening) { stop(); return; }
             voiceView.reload();
-            if (++tries >= 10) { stop(); root.listening = false; root.note("Nothing heard"); }
+            if (++tries >= 10) { stop(); root.listening = false; root.note("Nothing heard"); root.chime("completion-partial"); }
         }
     }
     Timer { id: noteTimer; interval: 3000; onTriggered: root.voiceNote = "" }
+    // A tone once the transcript is in (Voxtype itself beeps when the mic
+    // opens and closes), from the Plasma sound theme; AGENT_LAUNCHER_SOUNDS=0 mutes it.
+    readonly property bool sounds: Quickshell.env("AGENT_LAUNCHER_SOUNDS") !== "0"
+    function chime(name) {
+        if (!sounds) return;
+        Quickshell.execDetached(["sh", "-c", 'for d in ocean freedesktop; do f=/usr/share/sounds/$d/stereo/$1.oga; ' +
+                                 '[ -e "$f" ] && exec pw-play --volume 0.6 "$f"; done', "sh", name]);
+    }
     function note(t) { voiceNote = t; noteTimer.restart(); }
 
     Process {
@@ -327,7 +335,7 @@ ShellRoot {
         onExited: (code) => {
             if (code !== 0 && root.listening) {
                 root.listening = false;
-                root.note("Dictation isn't running");
+                root.note("Voice isn't running");
             }
         }
     }
@@ -347,12 +355,12 @@ ShellRoot {
     }
 
     function toggleVoice() {
-        if (!hasVoice) { note("Needs the dictation add-on"); return; }
+        if (!hasVoice) { note("Needs voice/install.sh"); return; }
         if (listening) {
             if (voxState === "recording") Quickshell.execDetached(voxArgs("toggle"));
             return;                          // already transcribing: wait for it
         }
-        if (voxState !== "idle") { note("Dictation is busy"); return; }
+        if (voxState !== "idle") { note("Voice is busy"); return; }
         voiceNote = "";
         const p = query.trim();
         voicePrefix = ["?", "=", ">"].includes(p) ? p : "";
@@ -374,6 +382,7 @@ ShellRoot {
         if (!listening || !t) return;
         listening = false;
         voicePoll.stop();
+        chime("completion-success");
         const q = voicePrefix ? voicePrefix + " " + (voicePrefix === "=" ? spokenMath(t) : t) : voiceQuery(t);
         setQuery(q);
         // "open firefox" / "firefox": open it, after a beat to show what was heard
@@ -735,7 +744,7 @@ ShellRoot {
 
     // ---- quick answers (? …) -------------------------------------------------
     // Enter in Ask Claude streams a short answer from `claude -p` into the
-    // card: no tools, no settings, no session saved, like dictation-clean.
+    // card: no tools, no settings, no session saved.
     readonly property string askModel: Quickshell.env("AGENT_LAUNCHER_MODEL") || "haiku"
     readonly property string askSystem:
         "You answer quick questions typed into a desktop launcher on a Linux PC (CachyOS, KDE Plasma). " +

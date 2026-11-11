@@ -1,6 +1,6 @@
 #!/bin/sh
 # Toggle the agent-kit launcher (or: agent-launcher open "text" | close | voice).
-# `voice` opens it already listening (needs the dictation add-on).
+# `voice` opens it already listening (needs voice/install.sh).
 # Bound to Meta+Space through agent-launcher.desktop. If the launcher service
 # isn't running (stopped, crashed, not yet started at login), start it and
 # retry for up to 3 s, so the key never silently does nothing.

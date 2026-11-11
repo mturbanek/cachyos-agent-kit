@@ -35,7 +35,7 @@ install -m644 systemd/crash-watch.service systemd/update-watch.path systemd/upda
     systemd/health-check.service systemd/health-check.timer \
     "$HOME/.config/systemd/user/"
 
-# Launcher (Meta+Space): only with Quickshell, which the dictation add-on also uses.
+# Launcher (Meta+Space): only with Quickshell. Voice input is the optional voice/install.sh.
 LAUNCHER=
 if command -v qs >/dev/null; then
     LAUNCHER=1
@@ -76,6 +76,18 @@ if [ -n "$LAUNCHER" ]; then
     systemctl --user enable agent-launcher.service
     systemctl --user restart agent-launcher.service
 fi
+# ydotool: the launcher's clipboard and emoji rows paste with it (Shift+Insert).
+# At login the user manager starts a few ms before logind grants the uinput
+# ACL, so ydotoold's first start failed with EACCES; wait for the device.
+if [ -n "$LAUNCHER" ] && command -v ydotoold >/dev/null; then
+    mkdir -p "$HOME/.config/systemd/user/ydotool.service.d"
+    cat >"$HOME/.config/systemd/user/ydotool.service.d/wait-for-uinput.conf" <<'EOF'
+[Service]
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -w /dev/uinput ] && [ $$i -lt 100 ]; do sleep 0.1; i=$$((i + 1)); done'
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now ydotool.service
+fi
 
 # KDE must know new launchers before their keys are pressed, or kglobalaccel
 # fails to start them and drops the binding.
@@ -100,6 +112,10 @@ else
         echo "Optional: install libqalculate so the launcher can calculate (= 3 ft to cm, or just 2+2)."
     command -v sqlite3 >/dev/null ||
         echo "Optional: install sqlite so the launcher ranks apps by how often KDE has launched them."
+    command -v ydotoold >/dev/null ||
+        echo "Optional: install ydotool so clipboard and emoji picks paste themselves (else Shift+Enter copies)."
+    [ -x "$BIN/voxtype" ] ||
+        echo "Optional: voice/install.sh adds voice input to the launcher (Alt+Z; ~1.6 GB model)."
 fi
 command -v tesseract >/dev/null ||
     echo "Optional: install tesseract and tesseract-data-eng for Copy Text from Screen ($OCR_SHORTCUT)."
