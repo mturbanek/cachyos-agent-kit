@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-11-11
+- Launcher: the footer's status dot could stay dimmed after Claude
+  answered or the mic stopped (its reset used `parent` inside an animation,
+  a ReferenceError logged each time).
+
 ## 2.0.0 — 2026-11-11
 Voice is now part of the launcher; the separate dictation add-on is gone.
 - `dictation/` is now `voice/`: `voice/install.sh` installs Voxtype as a

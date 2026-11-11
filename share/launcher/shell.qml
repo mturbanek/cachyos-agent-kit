@@ -1624,13 +1624,14 @@ ShellRoot {
                             x: 12; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
                             spacing: 7
                             Rectangle {
+                                id: footDot
                                 width: 7; height: 7; radius: 3.5
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: root.cTint
                                 SequentialAnimation on opacity {
                                     running: (root.answering || root.listening) && root.motion
                                     loops: Animation.Infinite
-                                    onRunningChanged: if (!running) parent.opacity = 1
+                                    onRunningChanged: if (!running) footDot.opacity = 1
                                     NumberAnimation { to: 0.25; duration: 450 }
                                     NumberAnimation { to: 1; duration: 450 }
                                 }
