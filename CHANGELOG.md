@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.14.0 — 2026-11-11
+- Launcher look: opens with a small springy drop and closes with a swoosh
+  up when something runs. Each mode tints the card (Plasma accent for
+  apps, Claude orange, calc teal, run green, theme red while listening),
+  cross-faded, with a slowly turning gradient border: soft in every mode,
+  brighter and faster in Ask Claude and while listening.
+- Personality: the search icon hops as you type and spins into each new
+  mode; Ask Claude has a drawn robot that bobs, blinks, glances around
+  and peeks at what you type. The empty box greets you by time of day or
+  offers a tip; a shrug when nothing matches; a head-shake when Enter has
+  nothing to run; "Copied ✓" for calc results.
+- Launching: sparkles burst from the icon, it leaps, and the keyboard
+  ripples in the mode color through the new `rgb-cue launch [#rrggbb]`.
+- Selection overshoots slightly; the selected icon pops and wiggles.
+- UI font is Inter when installed (else Fira Sans), with tabular numbers.
+- Motion turns off when Plasma's animation speed is set to instant.
+- Debug IPC: `sparkle` and `nope` play those effects without running
+  anything.
+
 ## 1.13.0 — 2026-11-11
 - `kde-tiling` (opt-in; the installer only copies it): Omarchy-style
   tiling on Plasma with Polonium, 5 desktops, gaps, dimmed inactive

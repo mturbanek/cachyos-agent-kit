@@ -10,6 +10,8 @@ Short effects (play over the current state, then hand back):
   update-ok        a slow rainbow sweep
   update-attention two amber pulses
   update-problem   three red double flashes
+  launch [#rrggbb] a quick ripple across the keyboard (the launcher sends its
+                   mode color)
 
 Other programs send cues with `rgb-cue <cue> [on|off] [id]`. Before the first
 cue, every device's mode and colors are saved; when nothing is active they're
@@ -112,6 +114,24 @@ class Lights:
 
 
 # Short effects: (duration in seconds, devices, function(t, pos) -> packed color)
+def launch_ripple(color):
+    # a bright band sweeps once across the keyboard and fades
+    def ripple(t, pos):
+        band = max(0.0, 1.0 - abs(pos - t / 0.45) * 3.5)
+        return scale(color, band * min(1.0, (0.7 - t) / 0.2))
+    return (0.7, KEYBOARD, ripple)
+
+
+def hex_color(s):
+    s = s.lstrip("#")
+    if len(s) == 8:            # Qt's #aarrggbb
+        s = s[2:]
+    try:
+        return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4)) if len(s) == 6 else None
+    except ValueError:
+        return None
+
+
 def effects(acc):
     def pulses(color, count, length):
         return lambda t, pos: scale(color, math.sin(math.pi * (t * count / length) % math.pi))
@@ -126,6 +146,7 @@ def effects(acc):
         return scale(tuple(int(255 * v) for v in colorsys.hsv_to_rgb(hue, 0.9, 1.0)), fade)
 
     return {
+        "launch": launch_ripple(acc),
         "claude-done": (2.4, KEYBOARD + CASE, pulses(acc, 2, 2.4)),
         "update-ok": (3.0, KEYBOARD + CASE, sweep),
         "update-attention": (2.4, KEYBOARD + CASE, pulses(AMBER, 2, 2.4)),
@@ -176,6 +197,8 @@ def main():
                 if cue == "reminder":
                     (reminders.add if arg != "off" else reminders.discard)(ident or "default")
                 elif cue in fx:
+                    if cue == "launch":
+                        fx["launch"] = launch_ripple(hex_color(arg) or accent())
                     effect = (cue, time.monotonic())
                 elif cue == "reload":
                     fx = effects(accent())

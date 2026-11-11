@@ -214,7 +214,7 @@ The installer:
 - installs and starts the `rgb-cues` user service
 - adds `UserPromptSubmit` and `Stop` hooks to `~/.claude/settings.json` (backed up, existing hooks kept) that time each Claude turn
 
-Cues come from `rgb-cue <cue>`: `claude-done`, `update-ok`, `update-attention`, `update-problem`, `reminder on|off [id]`. Try one by hand to see it. The Claude threshold is `RGB_CLAUDE_MIN_SECS` (default 45). Device matching is by name (`Keychron`/`keyboard` for the keyboard, the motherboard for the case); edit `KEYBOARD`/`CASE` in `rgb-cues` for other hardware.
+Cues come from `rgb-cue <cue>`: `claude-done`, `update-ok`, `update-attention`, `update-problem`, `launch [#rrggbb]` (the launcher sends this when something runs), `reminder on|off [id]`. Try one by hand to see it. The Claude threshold is `RGB_CLAUDE_MIN_SECS` (default 45). Device matching is by name (`Keychron`/`keyboard` for the keyboard, the motherboard for the case); edit `KEYBOARD`/`CASE` in `rgb-cues` for other hardware.
 
 Off: `systemctl --user disable --now rgb-cues` (the hooks then do nothing). Logs: `journalctl --user -u rgb-cues -f`.
 
