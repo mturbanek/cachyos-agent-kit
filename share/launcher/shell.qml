@@ -15,7 +15,9 @@
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
 //   Alt+Z (or the mic)  speak instead of typing (dictation add-on)
 //
-// Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes.
+// Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes. A typed
+// prefix switches the mode without staying in the box; Backspace in an
+// empty box goes back to apps.
 // Toggled by:  qs -p ~/.local/share/agent-kit/launcher ipc call launcher toggle
 // Run by agent-launcher.service. Launch counts: ~/.local/state/agent-kit/launcher-history.json
 
@@ -124,9 +126,9 @@ ShellRoot {
         // debugging/tests: what a transcript would turn into
         function hear(text: string): string { return root.voiceQuery(text); }
         // debugging/tests: set the query the way typing does
-        function type(text: string): void { input.text = text; root.query = text; }
+        function type(text: string): void { root.setQuery(text); }
         function state(): string {
-            return JSON.stringify({ shown: root.shown, query: root.query, input: input.text,
+            return JSON.stringify({ shown: root.shown, query: root.query, input: input.text, prefix: root.prefix,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
                                     answer: { text: root.answer, busy: root.answering, err: root.answerErr },
                                     voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
@@ -198,6 +200,46 @@ ShellRoot {
     }
     Timer { id: closeLater; onTriggered: root.hide() }
 
+    // The mode prefix (? = > : or "v ") switches the mode but isn't shown in
+    // the box: it lives in `prefix`, the box holds only what follows, and
+    // `query` is the two together, so everything else still sees "? text".
+    // Backspace in an empty box drops the prefix (back to apps).
+    readonly property var prefixes: ["?", "=", ">", ":", "v "]
+    property string prefix: ""
+    function splitPrefix(q) {
+        for (const pf of prefixes)
+            if (q.startsWith(pf)) return [pf, q.slice(pf.length).replace(/^\s+/, "")];
+        return ["", q];
+    }
+    // set the whole query, e.g. "? why" or "firefox"
+    function setQuery(q) {
+        const [pf, rest] = splitPrefix(q || "");
+        prefix = pf;
+        input.text = rest;
+        input.cursorPosition = rest.length;
+        query = pf + rest;
+    }
+    // the box was edited: a prefix typed at the start of an apps search is taken out
+    function edited(text) {
+        if (!prefix) {
+            const [pf, rest] = splitPrefix(text);
+            if (pf) {
+                prefix = pf;
+                input.text = rest;
+                input.cursorPosition = rest.length;
+                text = rest;
+            }
+        }
+        query = prefix + text;
+    }
+    readonly property string modePlaceholder: ({
+        claude: "Ask anything…   Enter for a quick answer",
+        calc: "Calculate or convert…   3 ft to cm",
+        run: "Command to run in kitty…",
+        clip: "Search your clipboard…",
+        emoji: "Find an emoji…   party, heart, thumbs"
+    })[mode] || ""
+
     function show(text) {
         closeLater.stop();
         clearAnswer();
@@ -205,8 +247,7 @@ ShellRoot {
         copied = false;
         greeting = pickGreeting();
         usage.running = true;
-        query = text;
-        input.text = text;
+        setQuery(text);
         sel = 0;
         refresh();
         shown = true;
@@ -324,9 +365,7 @@ ShellRoot {
         listening = false;
         voicePoll.stop();
         const q = voicePrefix ? voicePrefix + " " + (voicePrefix === "=" ? spokenMath(t) : t) : voiceQuery(t);
-        query = q;
-        input.text = q;
-        input.cursorPosition = q.length;
+        setQuery(q);
     }
 
     function voiceQuery(t) {
@@ -725,7 +764,10 @@ ShellRoot {
         : mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
-    readonly property var footerHints: {
+    // In a mode with an empty box, Backspace goes back to apps: say so.
+    readonly property var footerHints: prefix && !arg && !listening && !answering
+                                       ? modeHints.concat([["⌫", "Back"]]) : modeHints
+    readonly property var modeHints: {
         if (listening) return [["Alt+Z", "Stop"], ["Esc", "Cancel"]];
         if (mode === "claude") {
             if (answering) return [["Esc", "Stop"]];
@@ -759,7 +801,7 @@ ShellRoot {
             return;
         }
         if (it.setQuery) {
-            input.text = it.setQuery; query = it.setQuery; input.cursorPosition = it.setQuery.length;
+            setQuery(it.setQuery);
             return;
         }
         if (it.paste) {
@@ -1084,8 +1126,7 @@ ShellRoot {
                             id: input
                             anchors { left: glyph.right; leftMargin: 14; right: chip.left; rightMargin: 8
                                       verticalCenter: parent.verticalCenter }
-                            text: root.query
-                            onTextEdited: root.query = text
+                            onTextEdited: root.edited(text)
                             color: root.cFg
                             selectionColor: root.cTint
                             cursorDelegate: Rectangle {
@@ -1108,7 +1149,7 @@ ShellRoot {
                             Connections {
                                 target: root
                                 function onShownChanged() {
-                                    if (root.shown) { input.text = root.query; input.forceActiveFocus(); input.cursorPosition = input.text.length; }
+                                    if (root.shown) { input.forceActiveFocus(); input.cursorPosition = input.text.length; }
                                 }
                             }
                             Text {
@@ -1117,7 +1158,7 @@ ShellRoot {
                                 visible: !input.text
                                 text: root.listening
                                       ? (root.voxState === "recording" ? "I'm all ears…   Alt+Z to stop, Esc to cancel" : "Thinking about what you said…")
-                                      : root.greeting
+                                      : root.modePlaceholder || root.greeting
                                 Connections {
                                     target: root
                                     function onShownChanged() { if (root.shown && root.motion) hintIn.restart(); }
@@ -1136,6 +1177,7 @@ ShellRoot {
                                 const ctrl = ev.modifiers & Qt.ControlModifier;
                                 if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                 else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
+                                else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
                                 else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
                                 else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
                                     if (n) root.sel = (root.sel + 1) % n;

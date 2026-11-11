@@ -77,7 +77,7 @@ This endpoint is undocumented and may change.
 | `nas` | opens `/mnt/nas` |
 | `Alt+Z` or the mic | speak instead of typing (with the dictation add-on) |
 
-`Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs. The footer shows what the keys do right now.
+`Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs. The footer shows what the keys do right now. A prefix (`?`, `=`, `>`, `:`, `v `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps.
 
 **Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session, like the dictation cleanup) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
 

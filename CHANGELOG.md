@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.1 — 2026-11-11
+- Launcher: a mode prefix (`?`, `=`, `>`, `:`, `v `) switches the mode but
+  is no longer left in the search box. The box shows a placeholder for the
+  mode ("Ask anything…", "Search your clipboard…") until you type, and
+  `Backspace` in an empty box goes back to apps (the footer shows a
+  `⌫ Back` keycap while that works). Voice input, the
+  Clipboard/Emoji rows and `agent-launcher open "? text"` all go through
+  the same path. Debug `state` now includes `prefix`.
+
 ## 1.16.0 — 2026-11-11
 - Quick answers in the launcher: `? question` + `Enter` streams a short
   Markdown answer from `claude -p` (Haiku, no tools, nothing saved) into
