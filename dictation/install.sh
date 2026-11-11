@@ -166,6 +166,15 @@ WantedBy=graphical-session.target
 EOF
     systemctl --user daemon-reload
 fi
+# At login the user manager starts a few ms before logind grants the uinput
+# ACL, so ydotoold's first start failed with EACCES (and Restart= hid it).
+# Wait up to 10 s for the device to become writable instead.
+mkdir -p "$HOME/.config/systemd/user/ydotool.service.d"
+cat >"$HOME/.config/systemd/user/ydotool.service.d/wait-for-uinput.conf" <<'EOF'
+[Service]
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -w /dev/uinput ] && [ $$i -lt 100 ]; do sleep 0.1; i=$$((i + 1)); done'
+EOF
+systemctl --user daemon-reload
 systemctl --user enable --now ydotool.service
 
 step "Voxtype daemon (user service)"

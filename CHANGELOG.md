@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.17.1 — 2026-11-11
+- Dictation: ydotoold failed its first start at every login ("failed to
+  open uinput device: Permission denied"). The user manager starts a few
+  ms before logind grants the uaccess ACL on /dev/uinput; `Restart=`
+  recovered 0.1 s later, so typing worked, but each login logged a failed
+  unit. `dictation/install.sh` now adds a drop-in
+  (`ydotool.service.d/wait-for-uinput.conf`) that waits up to 10 s for
+  the device to become writable.
+
 ## 1.17.0 — 2026-11-11
 - Launcher voice: saying "open Firefox" (or launch/start, "open the file
   manager", "open up Steam") or just "Firefox" opens the app without
