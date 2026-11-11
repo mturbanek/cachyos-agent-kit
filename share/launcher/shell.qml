@@ -7,6 +7,7 @@
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
 //   lock / sleep / restart / shut down / log out   are searchable too
+//   Alt+Z (or the mic)  speak instead of typing (dictation add-on)
 //
 // Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes.
 // Toggled by:  qs -p ~/.local/share/agent-kit/launcher ipc call launcher toggle
@@ -49,8 +50,10 @@ ShellRoot {
         cAccent = pal("accent", "#3DAEE9");
         cFg = pal("foreground", "#FCFCFC");
         cMuted = pal("muted", Qt.rgba(0.63, 0.66, 0.69, 0.8));
+        cRec = pal("error", "#DA4453");
     }
     readonly property color cBase: Qt.rgba(0.07, 0.08, 0.09, 0.94)
+    property color cRec: "#DA4453"              // recording red, as on the dictation HUD
 
     FileView {
         path: root.rt + "/voxtype/quickshell-style.json"
@@ -73,9 +76,16 @@ ShellRoot {
         function toggle(): void { root.shown ? root.hide() : root.show(""); }
         function open(text: string): void { root.show(text); }
         function close(): void { root.hide(); }
+        // open and start listening (agent-launcher voice)
+        function voice(): void { if (!root.shown) root.show(""); if (!root.listening) root.toggleVoice(); }
+        // debugging/tests: what a transcript would turn into
+        function hear(text: string): string { return root.voiceQuery(text); }
+        // debugging/tests: set the query the way typing does
+        function type(text: string): void { input.text = text; root.query = text; }
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text,
-                                    calc: root.calcOut, results: root.results.map(r => r.title) });
+                                    calc: root.calcOut, results: root.results.map(r => r.title),
+                                    voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
         }
         // debugging/tests: rank `text` without showing anything
         function rank(text: string): string {
@@ -115,7 +125,142 @@ ShellRoot {
         refresh();
         shown = true;
     }
-    function hide() { shown = false; }
+    function hide() {
+        if (listening) cancelVoice();
+        voiceNote = "";
+        shown = false;
+    }
+
+    // ---- voice (Alt+Z) ------------------------------------------------------
+    // Records through the dictation add-on's Voxtype daemon, but writes the
+    // transcript to a file instead of typing it, then puts it in the search
+    // box (mapped: "ask Claude …" -> "? …", "what's 12 times 3" -> "= 12 * 3",
+    // "open firefox" -> "firefox"). Nothing runs until you press Enter. Typing
+    // a prefix first ("?", "=", ">") and then speaking keeps that prefix.
+    readonly property string voxtype: home + "/.local/bin/voxtype"
+    readonly property string voiceFile: rt + "/agent-kit/launcher-voice.txt"
+    property bool hasVoice: false
+    property bool listening: false      // a recording started here is in progress
+    property string voxState: "idle"    // Voxtype's own state: idle/recording/transcribing
+    property string voicePrefix: ""
+    property string voiceNote: ""       // "Nothing heard", errors; shown in the chip
+
+    Process {
+        running: true
+        command: ["test", "-x", root.voxtype]
+        onExited: (code) => root.hasVoice = code === 0
+    }
+
+    FileView {
+        path: root.rt + "/voxtype/state"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.voxState = text().trim() || "idle"
+    }
+    onVoxStateChanged: if (listening && voxState === "idle") { voicePoll.tries = 0; voicePoll.start(); }
+
+    FileView {
+        id: voiceView
+        path: root.voiceFile
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.takeVoice(text())
+    }
+    // The transcript can land just before or after Voxtype goes idle, and a
+    // file that didn't exist at startup isn't watched, so poll briefly too.
+    Timer {
+        id: voicePoll
+        property int tries: 0
+        interval: 100
+        repeat: true
+        onTriggered: {
+            if (!root.listening) { stop(); return; }
+            voiceView.reload();
+            if (++tries >= 10) { stop(); root.listening = false; root.note("Nothing heard"); }
+        }
+    }
+    Timer { id: noteTimer; interval: 3000; onTriggered: root.voiceNote = "" }
+    function note(t) { voiceNote = t; noteTimer.restart(); }
+
+    Process {
+        id: voxStart
+        onExited: (code) => {
+            if (code !== 0 && root.listening) {
+                root.listening = false;
+                root.note("Dictation isn't running");
+            }
+        }
+    }
+
+    function voxArgs(cmd) {
+        return [voxtype, "record", cmd, "--file=" + voiceFile, "--no-auto-submit", "--no-smart-auto-submit"];
+    }
+
+    function toggleVoice() {
+        if (!hasVoice) { note("Needs the dictation add-on"); return; }
+        if (listening) {
+            if (voxState === "recording") Quickshell.execDetached(voxArgs("toggle"));
+            return;                          // already transcribing: wait for it
+        }
+        if (voxState !== "idle") { note("Dictation is busy"); return; }
+        voiceNote = "";
+        const p = query.trim();
+        voicePrefix = ["?", "=", ">"].includes(p) ? p : "";
+        listening = true;
+        // Empty the file first, so an old transcript is never taken as new.
+        voxStart.command = ["sh", "-c", 'mkdir -p "${1%/*}" && : >"$1" && shift && exec "$@"',
+                            "sh", voiceFile].concat(voxArgs("toggle"));
+        voxStart.running = true;
+    }
+
+    function cancelVoice() {
+        listening = false;
+        voicePoll.stop();
+        Quickshell.execDetached([voxtype, "record", "cancel"]);
+    }
+
+    function takeVoice(raw) {
+        const t = (raw || "").trim();
+        if (!listening || !t) return;
+        listening = false;
+        voicePoll.stop();
+        const q = voicePrefix ? voicePrefix + " " + (voicePrefix === "=" ? spokenMath(t) : t) : voiceQuery(t);
+        query = q;
+        input.text = q;
+        input.cursorPosition = q.length;
+    }
+
+    function voiceQuery(t) {
+        let m = /^(?:hey|ok|okay|ask)\s+claude\b[,:]?\s*(.+)$/i.exec(t);
+        if (m) return "? " + m[1].charAt(0).toUpperCase() + m[1].slice(1);
+        const s = t.replace(/[.!?,;:]+$/, "").trim();
+        m = /^(?:calculate|compute|what's|whats|what is|convert)\s+(.+)$/i.exec(s);
+        if (m) return "= " + spokenMath(m[1]);
+        m = /^(?:open|launch|start)\s+(.+)$/i.exec(s);
+        if (m) return m[1];
+        if (/^[$€£]?\d/.test(s)) return "= " + spokenMath(s);
+        return s;
+    }
+
+    // Whisper writes numbers as digits, but qalc reads "in" as inches and
+    // "of" as a function, so spoken operators are turned into symbols.
+    function spokenMath(s) {
+        return s.replace(/[.!?]+$/, "")
+            .replace(/^(?:the|a)\s+/i, "")
+            .replace(/\bsquare root of\b/gi, "sqrt ")
+            .replace(/\bto the power of\b/gi, "^")
+            .replace(/\bdivided by\b|\bover\b/gi, "/")
+            .replace(/\bmultiplied by\b|\btimes\b/gi, "*")
+            .replace(/\bplus\b/gi, "+")
+            .replace(/\bminus\b/gi, "-")
+            .replace(/\s*percent\b/gi, "%")
+            .replace(/%\s+of\b/g, "% *")
+            .replace(/\s+in\s+(?=[a-z°$€£][a-z°$€£ ]*$)/i, " to ")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
 
     // ---- search -------------------------------------------------------------
     readonly property var systemItems: [
@@ -178,7 +323,10 @@ ShellRoot {
         return /^[\d\s.,+\-*\/^%()]+$/.test(s) && /\d/.test(s) && /[+\-*\/^%]/.test(s.replace(/^-/, ""));
     }
 
-    onQueryChanged: { sel = 0; refresh(); }
+    // Deferred: this handler can run before the `mode`/`arg` bindings have
+    // seen the new query, which ranked the previous query (and a voice
+    // transcript, set in one go, was never ranked at all).
+    onQueryChanged: { sel = 0; Qt.callLater(refresh); }
 
     // The app list is scanned in the background on first use: touch it at
     // startup, and re-rank whenever it fills in or an app is (un)installed.
@@ -378,7 +526,7 @@ ShellRoot {
                         }
                         TextInput {
                             id: input
-                            anchors { left: glyph.right; leftMargin: 14; right: chip.left; rightMargin: 10
+                            anchors { left: glyph.right; leftMargin: 14; right: chip.left; rightMargin: 8
                                       verticalCenter: parent.verticalCenter }
                             text: root.query
                             onTextEdited: root.query = text
@@ -396,14 +544,17 @@ ShellRoot {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: !input.text
-                                text: "Search apps   ·   ? ask Claude   ·   = calc   ·   > run"
+                                text: root.listening
+                                      ? (root.voxState === "recording" ? "Listening…   Alt+Z to stop, Esc to cancel" : "Transcribing…")
+                                      : "Search apps  ·  ? ask Claude  ·  = calc  ·  > run" + (root.hasVoice ? "  ·  Alt+Z speak" : "")
                                 color: root.cMuted
                                 font.pixelSize: 20
                             }
                             Keys.onPressed: (ev) => {
                                 const n = root.results.length;
                                 const ctrl = ev.modifiers & Qt.ControlModifier;
-                                if (ev.key === Qt.Key_Escape) { root.hide(); }
+                                if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.hide(); }
+                                else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
                                 else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel); }
                                 else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
                                     if (n) root.sel = (root.sel + 1) % n;
@@ -415,19 +566,55 @@ ShellRoot {
                         }
                         Rectangle {
                             id: chip
-                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                            visible: root.mode !== "apps"
+                            readonly property bool voice: root.listening || !!root.voiceNote
+                            anchors { right: mic.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                            visible: voice || root.mode !== "apps"
                             width: visible ? chipText.implicitWidth + 22 : 0
                             height: 28
                             radius: 14
-                            color: Qt.rgba(root.cAccent.r, root.cAccent.g, root.cAccent.b, 0.22)
+                            color: chip.voice ? Qt.rgba(root.cRec.r, root.cRec.g, root.cRec.b, 0.22)
+                                              : Qt.rgba(root.cAccent.r, root.cAccent.g, root.cAccent.b, 0.22)
                             Text {
                                 id: chipText
                                 anchors.centerIn: parent
-                                text: ({ claude: "Ask Claude", calc: "Calculator", run: "Run" })[root.mode] || ""
-                                color: root.cAccent
+                                text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
+                                      : root.voiceNote ? root.voiceNote
+                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run" })[root.mode] || ""
+                                color: chip.voice ? root.cRec : root.cAccent
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
+                            }
+                        }
+                        // mic: click or Alt+Z; breathes red while recording
+                        Rectangle {
+                            id: mic
+                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                            visible: root.hasVoice
+                            width: visible ? 34 : 0
+                            height: 34
+                            radius: 17
+                            color: root.listening ? Qt.rgba(root.cRec.r, root.cRec.g, root.cRec.b, 0.25)
+                                   : micArea.containsMouse ? Qt.rgba(root.cFg.r, root.cFg.g, root.cFg.b, 0.08) : "transparent"
+                            Text {
+                                id: micGlyph
+                                anchors.centerIn: parent
+                                text: root.listening && root.voxState !== "recording" ? "\u{F051F}" : "\u{F036C}"
+                                color: root.listening ? root.cRec : root.cMuted
+                                font.family: "MesloLGL Nerd Font Propo"
+                                font.pixelSize: 20
+                                SequentialAnimation on opacity {
+                                    running: root.listening && root.voxState === "recording"
+                                    loops: Animation.Infinite
+                                    onRunningChanged: if (!running) micGlyph.opacity = 1
+                                    NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                                    NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
+                                }
+                            }
+                            MouseArea {
+                                id: micArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: { root.toggleVoice(); input.forceActiveFocus(); }
                             }
                         }
                     }

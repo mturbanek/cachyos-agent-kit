@@ -1,5 +1,6 @@
 #!/bin/sh
-# Toggle the agent-kit launcher (or: agent-launcher open "text" | close).
+# Toggle the agent-kit launcher (or: agent-launcher open "text" | close | voice).
+# `voice` opens it already listening (needs the dictation add-on).
 # Bound to Meta+Space through agent-launcher.desktop. If the launcher service
 # isn't running (stopped, crashed, not yet started at login), start it and
 # retry for up to 3 s, so the key never silently does nothing.
@@ -7,6 +8,7 @@ dir="$HOME/.local/share/agent-kit/launcher"
 case "$1" in
     open)  set -- open "${2:-}" ;;
     close) set -- close ;;
+    voice) set -- voice ;;
     *)     set -- toggle ;;
 esac
 

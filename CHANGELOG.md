@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.12.0 — 2026-11-11
+- Launcher voice input: `Alt+Z` or the mic button records through the
+  dictation add-on's Voxtype daemon and puts the transcript in the search
+  box instead of typing it anywhere. "Ask Claude …" maps to `?`, spoken
+  math and conversions to `=` (qalc-friendly: "in" → "to", "percent of" →
+  "% *", "divided by" → "/"), "open X" to X; a prefix typed first is kept.
+  Esc or closing the launcher cancels the recording; "Nothing heard" when
+  VAD drops it. `agent-launcher voice` opens it already listening.
+- Launcher search was ranked one change behind: `refresh()` could run
+  before the mode/argument bindings saw the new query (most visible when
+  typing `=` or `?`). It now runs after them.
+
 ## 1.11.0 — 2026-11-11
 - Launcher (`Meta+Space`, `agent-launcher.service`): a Quickshell app
   launcher with fuzzy, usage-ranked app search, inline arithmetic, qalc

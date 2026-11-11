@@ -68,8 +68,11 @@ This endpoint is undocumented and may change.
 | `? why is my fan loud` | opens Claude Code with that prompt |
 | `> htop` | runs a command in kitty |
 | `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
+| `Alt+Z` or the mic | speak instead of typing (with the dictation add-on) |
 
 `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs.
+
+**Voice:** press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. What you said lands in the search box; nothing runs until you press `Enter`. `Esc` cancels the recording. Phrases are mapped to the prefixes: "ask Claude …" or "hey Claude …" becomes `? …`; "what's 12 times 3", "convert 100 dollars in euros", or anything starting with a number becomes `= …` with spoken operators turned into symbols; "open Steam" becomes `Steam`. Type `?`, `=` or `>` first to put what you say straight into that mode. `agent-launcher voice` opens the launcher already listening; bind it in System Settings → Shortcuts if you want a key for that. It uses the same Voxtype daemon as `Meta+Z`, so the orb and HUD show while you speak.
 
 It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme when the dictation add-on is installed.
 
