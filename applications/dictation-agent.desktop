@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Dictation: ask Claude
-Comment=Speak a prompt and open Claude Code with it
-Exec=@BIN@/voxtype record toggle --profile agent --clipboard --no-smart-auto-submit
-Icon=audio-input-microphone
-Terminal=false
-NoDisplay=true

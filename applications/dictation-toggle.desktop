@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Dictation
-Comment=Start or stop voice dictation (Voxtype)
-Exec=@BIN@/voxtype record toggle
-Icon=audio-input-microphone
-Terminal=false
-NoDisplay=true
-Categories=Utility;

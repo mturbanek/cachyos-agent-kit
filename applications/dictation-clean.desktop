@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Dictation: cleaned up
-Comment=Dictate, tidied by Claude before typing
-Exec=@BIN@/voxtype record toggle --profile clean
-Icon=audio-input-microphone
-Terminal=false
-NoDisplay=true

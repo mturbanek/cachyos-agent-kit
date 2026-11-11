@@ -1,6 +1,0 @@
-[Unit]
-Description=Regenerate the dictation overlay colors from kdeglobals
-
-[Service]
-Type=oneshot
-ExecStart=%h/.local/bin/dictation-osd-theme --restart

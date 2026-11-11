@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Dictation: cancel
-Comment=Discard the current dictation
-Exec=@BIN@/dictation-cancel
-Icon=process-stop
-Terminal=false
-NoDisplay=true

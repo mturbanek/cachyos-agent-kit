@@ -1,7 +1,0 @@
-#!/bin/bash
-# Meta+Shift+Z: throw the current recording away, and say so on the HUD.
-state=$(cat "${XDG_RUNTIME_DIR:-/run/user/$UID}/voxtype/state" 2>/dev/null)
-if [ -n "$state" ] && [ "$state" != idle ]; then
-    "$HOME/.local/bin/dictation-status" result muted "Cancelled"
-fi
-exec "$HOME/.local/bin/voxtype" record cancel

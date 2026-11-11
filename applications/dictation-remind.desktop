@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Dictation: reminder
-Comment=Speak a reminder ("in 20 minutes check the oven")
-Exec=@BIN@/voxtype record toggle --profile remind --file=@CACHE@/remind-last.txt --no-smart-auto-submit
-Icon=appointment-new
-Terminal=false
-NoDisplay=true
