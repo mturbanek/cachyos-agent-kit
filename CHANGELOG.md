@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.2 — 2026-11-11
+- kde-tiling: starting dictation reflowed every tiled window. KWin reports
+  Quickshell's layer surfaces (Voxtype's orb, the dictation HUD) as normal
+  windows, so Polonium tiled them, halving the other windows and leaving
+  the layout broken afterwards. `IgnoreWindowClasses` now adds
+  `quickshell` to Polonium's defaults. An existing install records the
+  setting's original value in its restore state when `install` runs again,
+  so `kde-tiling restore` still puts everything back. Polonium reads its
+  settings only when it loads: re-run `kde-tiling install`, or log out and in.
+
 ## 1.17.1 — 2026-11-11
 - Dictation: ydotoold failed its first start at every login ("failed to
   open uinput device: Permission denied"). The user manager starts a few

@@ -37,6 +37,10 @@ POLONIUM_CONF = {
     "Borders": "0",
     "DefaultEngine": "0",
     "UntileWindowClasses": "steam, faugus-launcher, battle.net.exe, openrgb",
+    # Polonium's defaults plus quickshell: KWin reports Quickshell's layer
+    # surfaces (dictation orb and HUD, launcher) as normal windows, and tiling
+    # them reflowed every window each time dictation started.
+    "IgnoreWindowClasses": "krunner, yakuake, kded, polkit, plasmashell, xwaylandvideobridge, kwin_wayland, quickshell",
 }
 
 # (component, action, keys). Component "kwin" covers KWin + Polonium actions,
@@ -230,6 +234,8 @@ def install(kwinscript=None):
         "polonium_conf": {key: kreadconfig("Script-polonium", key) for key in POLONIUM_CONF},
     }
     # added in a later version: record only if this state predates them
+    for key in POLONIUM_CONF:
+        state["polonium_conf"].setdefault(key, kreadconfig("Script-polonium", key))
     state.setdefault("padding_before", int(kreadconfig("Tiling", "padding") or 4))
     state.setdefault("diminactive_enabled", kreadconfig("Plugins", "diminactiveEnabled"))
     if first:
