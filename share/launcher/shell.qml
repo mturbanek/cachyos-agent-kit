@@ -15,6 +15,8 @@
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
 //   Alt+Z (or the mic)  speak instead of typing (dictation add-on)
 //
+// Voice: "open firefox" (or launch/start) or just "firefox" opens the app
+// right away when the match is clear; anything else lands in the box.
 // Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes. A typed
 // prefix switches the mode without staying in the box; Backspace in an
 // empty box goes back to apps.
@@ -125,6 +127,14 @@ ShellRoot {
         function voice(): void { if (!root.shown) root.show(""); if (!root.listening) root.toggleVoice(); }
         // debugging/tests: what a transcript would turn into
         function hear(text: string): string { return root.voiceQuery(text); }
+        // debugging/tests: what a transcript would open by itself (nothing is launched)
+        function wouldOpen(text: string): string {
+            const q = root.voiceQuery(text);
+            root.setQuery(q); root.refresh();
+            const i = root.splitPrefix(q)[0] ? -1 : root.voicePick(/^(?:open|launch|start)\s/i.test(text));
+            return JSON.stringify({ query: q, opens: i >= 0 ? root.results[i].title : null,
+                                    top: root.results.slice(0, 2).map(r => r.title + " [" + Math.round(r.match || 0) + "]") });
+        }
         // debugging/tests: set the query the way typing does
         function type(text: string): void { root.setQuery(text); }
         function state(): string {
@@ -366,6 +376,36 @@ ShellRoot {
         voicePoll.stop();
         const q = voicePrefix ? voicePrefix + " " + (voicePrefix === "=" ? spokenMath(t) : t) : voiceQuery(t);
         setQuery(q);
+        // "open firefox" / "firefox": open it, after a beat to show what was heard
+        if (!voicePrefix && !splitPrefix(q)[0]) {
+            voiceAuto = { query: q, verb: /^(?:open|launch|start)\s/i.test(t) };
+            voiceGo.restart();
+        }
+    }
+
+    // Spoken app names open without Enter, but only apps (never system
+    // actions like sleep or shut down), and only on a clear match: with
+    // "open/launch/start" a word-start match is enough; a bare name must
+    // match from the start of the app's name with no close runner-up.
+    property var voiceAuto: null
+    function voicePick(verb) {
+        const r = results[0], r2 = results[1];
+        if (!r || !r.entry) return -1;
+        if (verb) return r.match >= 55 ? 0 : -1;
+        if (r.match < 80) return -1;
+        if (r2 && r2.match >= 80 && r2.rank > r.rank - 8) return -1;
+        return 0;
+    }
+    Timer {
+        id: voiceGo
+        interval: 350
+        onTriggered: {
+            const a = root.voiceAuto;
+            root.voiceAuto = null;
+            if (!a || !root.shown || root.query !== a.query) return;   // a key was pressed: leave it
+            const i = root.voicePick(a.verb);
+            if (i >= 0) { root.sel = i; root.activate(i, false); }
+        }
     }
 
     function voiceQuery(t) {
@@ -374,7 +414,7 @@ ShellRoot {
         const s = t.replace(/[.!?,;:]+$/, "").trim();
         m = /^(?:calculate|compute|what's|whats|what is|convert)\s+(.+)$/i.exec(s);
         if (m) return "= " + spokenMath(m[1]);
-        m = /^(?:open|launch|start)\s+(.+)$/i.exec(s);
+        m = /^(?:open|launch|start)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+)?(.+)$/i.exec(s);
         if (m) return m[1];
         if (/^[$€£]?\d/.test(s)) return "= " + spokenMath(s);
         return s;

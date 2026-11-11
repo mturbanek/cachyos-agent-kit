@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.0 — 2026-11-11
+- Launcher voice: saying "open Firefox" (or launch/start, "open the file
+  manager", "open up Steam") or just "Firefox" opens the app without
+  pressing Enter, when the match is clear. Bare names need a match from the
+  start of one app's name with no close runner-up; system actions (sleep,
+  shut down…) are never run from voice. The name shows for 350 ms first,
+  and any key press cancels.
+- Debug IPC: `wouldOpen <transcript>` says what a transcript would open,
+  without launching anything.
+
 ## 1.16.1 — 2026-11-11
 - Launcher: a mode prefix (`?`, `=`, `>`, `:`, `v `) switches the mode but
   is no longer left in the search box. The box shows a placeholder for the
