@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.11.0 — 2026-11-11
+- Launcher (`Meta+Space`, `agent-launcher.service`): a Quickshell app
+  launcher with fuzzy, usage-ranked app search, inline arithmetic, qalc
+  (`=`), Ask Claude (`?`), run in kitty (`>`), and system actions. The
+  installer sets it up when Quickshell is present (`LAUNCHER_SHORTCUT` to
+  change the key).
+- `agent-launcher` starts the service if it isn't running instead of doing
+  nothing.
+- A click outside the launcher closes it.
+- Calculator: a result is only shown for the expression it was computed for,
+  and an edit made while qalc was busy is calculated when it finishes (it
+  used to be dropped, so Enter could copy an older answer).
+- Search: letters scattered across several words no longer match ("fire"
+  listed LibreOffice Writer), and once anything matches a word start, loose
+  substring matches are dropped.
+- With arithmetic in the query, the app list is cut to fit the window.
+- App icons load on the GUI thread. Loaded on Qt's pixmap reader thread,
+  theme icons could come back as the generic fallback (logged as "Cannot
+  create children for a parent that is in a different thread"), and the
+  bad result stayed cached until the service restarted.
+
 ## 1.10.1 — 2026-11-08
 - Dictation HUD: the mode badge showed "Dictate" when a recording used the
   same profile as the one before it (e.g. Meta+Alt+Z twice in a row), because

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Toggle the agent-kit launcher (or: agent-launcher open "text" | close).
+# Bound to Meta+Space through agent-launcher.desktop. If the launcher service
+# isn't running (stopped, crashed, not yet started at login), start it and
+# retry for up to 3 s, so the key never silently does nothing.
+dir="$HOME/.local/share/agent-kit/launcher"
+case "$1" in
+    open)  set -- open "${2:-}" ;;
+    close) set -- close ;;
+    *)     set -- toggle ;;
+esac
+
+call() { qs -p "$dir" ipc call launcher "$@" >/dev/null 2>&1; }
+
+call "$@" && exit 0
+[ "$1" = close ] && exit 0
+systemctl --user start agent-launcher.service || exit 1
+i=0
+while [ $i -lt 30 ]; do
+    sleep 0.1
+    # toggle on a fresh instance means open
+    [ "$1" = toggle ] && set -- open ""
+    call "$@" && exit 0
+    i=$((i + 1))
+done
+notify-send -a "Launcher" -i dialog-error "Launcher didn't start" \
+    "See: journalctl --user -u agent-launcher"
+exit 1

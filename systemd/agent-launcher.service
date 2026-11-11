@@ -1,0 +1,12 @@
+[Unit]
+Description=agent-kit launcher (Quickshell): apps, calculator, ask Claude
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/qs -p %h/.local/share/agent-kit/launcher
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

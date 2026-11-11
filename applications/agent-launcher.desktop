@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Launcher
+Comment=Search apps, calculate, ask Claude
+Exec=@BIN@/agent-launcher
+Icon=search
+Terminal=false
+NoDisplay=true

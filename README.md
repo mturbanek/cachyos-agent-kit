@@ -3,6 +3,7 @@
 Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
 
 - **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
+- **Launcher:** `Meta+Space` opens a keyboard-first launcher: apps ranked by match and how often you use them, inline math, `?` to ask Claude, `=` for qalc conversions, `>` to run a command, and lock/sleep/restart/shut down/log out.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
 - **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`, or press `Meta+N` and just say it (with the dictation add-on).
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
@@ -44,6 +45,7 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 | `AGENT_NEW_SHORTCUT` | ``Meta+Alt+` `` | install.sh (always a new window) |
 | `AGENT_ASK_SHORTCUT` | ``Meta+Ctrl+` `` | install.sh |
 | `OCR_SHORTCUT` | `Meta+Shift+T` | install.sh |
+| `LAUNCHER_SHORTCUT` | `Meta+Space` | install.sh (launcher; needs Quickshell) |
 | `OCR_LANGS` | `eng` | ocr-region (e.g. `eng+deu`; needs `tesseract-data-<lang>`) |
 
 ## Usage widget
@@ -53,6 +55,23 @@ After installing, right-click the panel → **Add Widgets…** → **Claude Usag
 The data comes from `claude-usage`, which calls Anthropic's OAuth usage endpoint with Claude Code's own login (`~/.claude/.credentials.json`) at most every 2 minutes; the widget polls every 5. It **never refreshes the token**, because that rotates the stored login and could sign Claude Code out. If the login has expired, the widget shows the last numbers plus a note until you next use Claude Code. Run `claude-usage --force | jq` to see the raw summary.
 
 This endpoint is undocumented and may change.
+
+## Launcher
+
+`Meta+Space` opens it; `Esc`, the key again, or a click outside closes it. Type to search:
+
+| Type | Does |
+|---|---|
+| `fire`, `ffx`, `lc` | apps, by name, word starts, initials or letters within a word; ranked by match plus how often KDE has launched them |
+| `2+2*3` | arithmetic is answered as the first row; Enter copies it |
+| `= 3 ft to cm` | qalc: units, currencies, functions |
+| `? why is my fan loud` | opens Claude Code with that prompt |
+| `> htop` | runs a command in kitty |
+| `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
+
+`Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs.
+
+It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme when the dictation add-on is installed.
 
 ## Ask Claude
 
