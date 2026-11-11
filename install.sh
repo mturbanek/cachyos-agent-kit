@@ -23,7 +23,7 @@ mkdir -p "$BIN" "$SKILLS" "$HOME/.agents/skills" \
 
 install -m755 bin/agent-launch bin/agent-ask bin/crash-watch bin/crash-mute bin/firefox-crash-info \
     bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch bin/ocr-region \
-    bin/agent-focus bin/remind bin/kde-tiling "$BIN/"
+    bin/agent-focus bin/remind bin/kde-tiling bin/health-check bin/mic-level "$BIN/"
 for d in claude-agent claude-focus claude-ask ocr-region; do
     sed "s|@BIN@|$BIN|" applications/$d.desktop >"$HOME/.local/share/applications/$d.desktop"
 done
@@ -32,6 +32,7 @@ sed "s|@BIN@|$BIN|" servicemenus/claude-ask.desktop >"$HOME/.local/share/kio/ser
 chmod 755 "$HOME/.local/share/kio/servicemenus/claude-ask.desktop"
 install -m644 fish/agent.fish "$HOME/.config/fish/conf.d/"
 install -m644 systemd/crash-watch.service systemd/update-watch.path systemd/update-watch.service \
+    systemd/health-check.service systemd/health-check.timer \
     "$HOME/.config/systemd/user/"
 
 # Launcher (Meta+Space): only with Quickshell, which the dictation add-on also uses.
@@ -46,10 +47,12 @@ if command -v qs >/dev/null; then
 fi
 [ -e "$HOME/.config/agent-kit/update-noise" ] ||
     install -m644 share/update-noise "$HOME/.config/agent-kit/"
+[ -e "$HOME/.config/agent-kit/health-noise" ] ||
+    install -m644 share/health-noise "$HOME/.config/agent-kit/"
 
 # Skills: diagnose-crash and review-update are replaced on every install; the
 # system skill is yours to edit, so it is only created from the template if missing.
-for s in diagnose-crash review-update; do
+for s in diagnose-crash review-update review-health; do
     mkdir -p "$SKILLS/$s"
     install -m644 "skills/$s/SKILL.md" "$SKILLS/$s/"
 done
@@ -58,7 +61,7 @@ mkdir -p "$SKILLS/cachyos-system"
     install -m644 skills/cachyos-system/SKILL.md.template "$SKILLS/cachyos-system/SKILL.md"
 
 # Share skills with other agents that read ~/.agents/skills.
-for s in diagnose-crash review-update cachyos-system; do
+for s in diagnose-crash review-update review-health cachyos-system; do
     ln -sfn "$SKILLS/$s" "$HOME/.agents/skills/$s"
 done
 
@@ -68,6 +71,7 @@ systemctl --user restart crash-watch.service
 # Start update checks from the current end of pacman.log, not its history.
 [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit/update-check.offset" ] || "$BIN/update-check" --init
 systemctl --user enable --now update-watch.path
+systemctl --user enable --now health-check.timer
 if [ -n "$LAUNCHER" ]; then
     systemctl --user enable agent-launcher.service
     systemctl --user restart agent-launcher.service

@@ -3,13 +3,14 @@
 Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
 
 - **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
-- **Launcher:** `Meta+Space` opens a keyboard-first launcher: apps ranked by match and how often you use them, inline math, `?` to ask Claude, `=` for qalc conversions, `>` to run a command, and lock/sleep/restart/shut down/log out.
+- **Launcher:** `Meta+Space` opens a keyboard-first, frosted-glass launcher: apps ranked by match and how often you use them, inline math, `?` for quick Claude answers right in the launcher, `=` for qalc conversions, `>` to run a command, `v` for clipboard history, `:` for emoji, home controls, and lock/sleep/restart/shut down/log out.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
 - **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`, or press `Meta+N` and just say it (with the dictation add-on).
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Dictation (optional):** `dictation/install.sh` sets up local voice typing with Voxtype (Whisper on the GPU). `Meta+Z` types what you say at the cursor, `Meta+Ctrl+Z` has Claude tidy it first, and `Meta+Alt+Z` turns what you say into a Claude Code prompt.
 - **Lighting cues (optional):** with OpenRGB, `rgb/install.sh` makes your keyboard and case react: red breathing while dictation listens, amber while a reminder waits, a soft accent pulse when a long Claude turn finishes, a rainbow sweep after a clean update.
+- **Weekly health check:** every Sunday, a one-line verdict on the past week (failed units, crashes, suspends that never woke, disks, temperatures, SMART, updates, `.pacnew` files, backups), with **Review with Claude**.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
@@ -66,7 +67,7 @@ This endpoint is undocumented and may change.
 | `fire`, `ffx`, `lc` | apps, by name, word starts, initials or letters within a word; ranked by match plus how often KDE has launched them |
 | `2+2*3` | arithmetic is answered as the first row; Enter copies it |
 | `= 3 ft to cm` | qalc: units, currencies, functions |
-| `? why is my fan loud` | opens Claude Code with that prompt |
+| `? how many ml in a cup` | `Enter` streams a short answer into the launcher; `Enter` again copies it, `Shift+Enter` continues in Claude Code |
 | `> htop` | runs a command in kitty |
 | `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
 | `v ` or `v text` | clipboard history from Klipper, newest first; `Enter` pastes, `Shift+Enter` copies |
@@ -76,7 +77,9 @@ This endpoint is undocumented and may change.
 | `nas` | opens `/mnt/nas` |
 | `Alt+Z` or the mic | speak instead of typing (with the dictation add-on) |
 
-`Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs.
+`Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs. The footer shows what the keys do right now.
+
+**Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session, like the dictation cleanup) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
 
 **Pasting:** clipboard and emoji rows go on both the clipboard and the primary selection, then `launcher-paste` sends `Shift+Insert` through ydotool once focus is back in your window. `Shift+Insert` pastes the clipboard in Qt, GTK, Firefox and Chromium apps and the primary selection in terminals, so the same key works everywhere. It needs `ydotool` (the dictation add-on sets it up); without it, use `Shift+Enter` and paste yourself.
 
@@ -158,6 +161,20 @@ A clean update that upgraded something gets a low-priority notification. A clean
 
 `/boot` is root-only, so the boot check relies on what the hooks logged rather than inspecting the files.
 
+## Weekly health check
+
+`health-check.timer` runs `health-check --notify` on Sundays at 10:00 (or soon after, if the PC was off). It reads the past week without root and writes a report to `~/.local/state/agent-kit/health/`:
+
+- **Problems**: units failed right now, a suspend that never woke, an unclean shutdown, a disk over 90%, anything at 90 °C or more, SMART warnings.
+- **Worth a look**: units that failed during the week (grouped, with counts), core dumps and Firefox crash dumps, a disk over 80%, `.pacnew`/`.pacsave` files, two weeks without updates while some are pending, no Kup backup for 48 hours.
+- **Context**: suspends that all woke, the last update, the last backup, orphans, grouped kernel errors.
+
+The notification gives the count and the top three; **Review with Claude** runs `/review-health`, which checks each lead against the logs and says what actually needs doing.
+
+- Run it now: `health-check` (prints the summary and report path), or `health-check --days 30`
+- Hide recurring harmless findings: add a regex to `~/.config/agent-kit/health-noise`. `/review-health` offers to do this.
+- Turn off: `systemctl --user disable --now health-check.timer`
+
 ## Dictation (optional)
 
 ```sh
@@ -238,14 +255,14 @@ Off: `systemctl --user disable --now rgb-cues` (the hooks then do nothing). Logs
 ## Uninstall
 
 ```sh
-systemctl --user disable --now crash-watch update-watch.path
+systemctl --user disable --now crash-watch update-watch.path health-check.timer
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch} \
+rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch,health-check,mic-level,launcher-paste,launcher-emoji} \
    ~/.local/share/applications/{claude-agent,claude-focus,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
-   ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
-   ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
+   ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service,health-check.service,health-check.timer} \
+   ~/.agents/skills/{diagnose-crash,review-update,review-health,cachyos-system}
 rm ~/.local/bin/{rgb-cues,rgb-cue,claude-turn-cue,lights} ~/.config/systemd/user/rgb-cues.service ~/.local/share/agent-kit/python/openrgb_sdk.py   # lighting cues; remove its two hooks from ~/.claude/settings.json
-rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
+rm -r ~/.claude/skills/{diagnose-crash,review-update,review-health} ~/.local/state/agent-kit ~/.cache/agent-kit
 ```
 
 Dictation:

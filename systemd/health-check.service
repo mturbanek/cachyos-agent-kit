@@ -1,0 +1,7 @@
+[Unit]
+Description=Weekly system health check (agent-kit)
+
+[Service]
+# exec, not oneshot: it waits on the notification for a click.
+Type=exec
+ExecStart=%h/.local/bin/health-check --notify

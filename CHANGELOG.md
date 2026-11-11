@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.16.0 — 2026-11-11
+- Quick answers in the launcher: `? question` + `Enter` streams a short
+  Markdown answer from `claude -p` (Haiku, no tools, nothing saved) into
+  the card. `Enter` again copies it, `Shift+Enter` continues in Claude
+  Code, `Esc` stops. Shimmering placeholder lines while it thinks, typing
+  dots while it streams. The robot's eyes dart and its antenna pulses
+  while it thinks, it talks as the answer comes in, and hops when done.
+  Claude's stdin is /dev/null: an open, silent stdin made `claude -p` wait
+  3 s before starting (first words now ~0.7 s instead of ~3.8 s).
+- New look: frosted glass (KWin blurs behind the card via
+  ext-background-effect), a light sheen on the top edge, a footer that
+  shows what the keys do right now as keycaps (and the prefixes when the
+  box is empty), rows that cascade in, a gradient selection.
+- Calculator answers are one big number that pops when it changes.
+- Level bars replace the mic while you speak (new `mic-level`, reading the
+  mic through PipeWire alongside Voxtype), and the card's glow follows
+  your voice.
+- Weekly health check: `health-check` + `health-check.timer` (Sundays) +
+  `/review-health` skill + `~/.config/agent-kit/health-noise`. Notification
+  with the count, the top three findings and **Review with Claude**; it
+  also plays the update lighting cues.
+- Fix: `remind`'s confirmation unit exited 1 whenever the notification was
+  dismissed instead of cancelled, logging a failed unit each time.
+- Debug IPC: `enter [shift]` presses Enter; `state` includes the answer.
+
 ## 1.15.0 — 2026-11-11
 - Launcher clipboard mode (`v `): Klipper's history, searchable; `Enter`
   pastes into the window you came from, `Shift+Enter` only copies. New

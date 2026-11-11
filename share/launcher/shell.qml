@@ -3,7 +3,9 @@
 //
 //   (text)      apps, ranked by fuzzy match + how often you open them;
 //               plain arithmetic is answered inline (Enter copies it)
-//   ? text      ask Claude (opens Claude Code with the prompt, via agent-launch)
+//   ? text      ask Claude: Enter streams a short answer into the card (Haiku;
+//               AGENT_LAUNCHER_MODEL to change), Enter again copies it,
+//               Shift+Enter continues in Claude Code (agent-launch)
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
 //   v text      clipboard history (Klipper); Enter pastes, Shift+Enter copies
@@ -57,7 +59,8 @@ ShellRoot {
         cMuted = pal("muted", Qt.rgba(0.63, 0.66, 0.69, 0.8));
         cRec = pal("error", "#DA4453");
     }
-    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.09, 0.94)
+    // Translucent: KWin blurs what's behind the card (BackgroundEffect below).
+    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.80)
     property color cRec: "#DA4453"              // recording red, as on the dictation HUD
 
     // Each mode tints the card: border, glow, highlight, chip. Apps keep the
@@ -125,10 +128,13 @@ ShellRoot {
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
+                                    answer: { text: root.answer, busy: root.answering, err: root.answerErr },
                                     voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
         }
         // debugging/tests: play the launch sparkles / the "nope" shake without running anything
         function sparkle(): void { card.celebrate(); }
+        // debugging/tests: press Enter (shift: Shift+Enter) on the selected row
+        function enter(shift: bool): void { root.activate(root.sel, shift); }
         function nope(): void { card.nope(); }
         // debugging/tests: rank `text` without showing anything
         function rank(text: string): string {
@@ -194,6 +200,7 @@ ShellRoot {
 
     function show(text) {
         closeLater.stop();
+        clearAnswer();
         launched = false;
         copied = false;
         greeting = pickGreeting();
@@ -206,6 +213,7 @@ ShellRoot {
     }
     function hide() {
         if (listening) cancelVoice();
+        stopAnswer();
         voiceNote = "";
         shown = false;
     }
@@ -271,6 +279,16 @@ ShellRoot {
                 root.note("Dictation isn't running");
             }
         }
+    }
+
+    // Level bars while recording: bin/mic-level reads the mic alongside Voxtype.
+    property real micLevel: 0
+    Process {
+        id: micProc
+        running: root.shown && root.listening && root.voxState === "recording" && root.motion
+        command: [root.bin + "/mic-level"]
+        onRunningChanged: if (!running) root.micLevel = 0
+        stdout: SplitParser { onRead: (line) => root.micLevel = Number(line) || 0 }
     }
 
     function voxArgs(cmd) {
@@ -556,12 +574,12 @@ ShellRoot {
     function wantsCalc() { return mode === "calc" || (mode === "apps" && isArithmetic(arg)); }
 
     function refresh() {
+        if (answerFor && (mode !== "claude" || arg !== answerFor)) clearAnswer();
         calcOut = "";
         if (wantsCalc()) runQalc();
         if (mode === "claude") {
-            results = [{ title: arg ? arg : "Ask Claude…", sub: "Ask Claude · opens Claude Code",
-                         glyph: "\u{F06A9}", accent: true,
-                         cmd: arg ? [home + "/.local/bin/agent-launch", arg] : null }];
+            results = [{ title: arg ? arg : "Ask Claude…", sub: "Answers right here · Shift+Enter opens Claude Code",
+                         glyph: "\u{F06A9}", accent: true, claudeAsk: true }];
             return;
         }
         if (mode === "run") {
@@ -604,7 +622,7 @@ ShellRoot {
     }
 
     function calcItem() {
-        return { title: calcOut || (arg ? "…" : "Calculate…"), sub: arg ? arg + "  ·  Enter copies" : "qalc",
+        return { title: calcOut || (arg ? "…" : "Calculate…"), sub: arg ? "= " + arg : "qalc",
                  glyph: "\u{F00EC}", accent: true, calc: true };
     }
 
@@ -636,11 +654,110 @@ ShellRoot {
         }
     }
 
+    // ---- quick answers (? …) -------------------------------------------------
+    // Enter in Ask Claude streams a short answer from `claude -p` into the
+    // card: no tools, no settings, no session saved, like dictation-clean.
+    readonly property string askModel: Quickshell.env("AGENT_LAUNCHER_MODEL") || "haiku"
+    readonly property string askSystem:
+        "You answer quick questions typed into a desktop launcher on a Linux PC (CachyOS, KDE Plasma). " +
+        "Lead with the answer. Be brief: one to four short sentences, or a short list, under 90 words. " +
+        "Markdown is rendered: use **bold**, `code` and short lists where they help, never headings or tables. " +
+        "No preamble, no follow-up offers. If it really needs a long answer, tools or the user's files, " +
+        "give the short version and add that Shift+Enter continues in Claude Code."
+    property string answer: ""
+    property string answerFor: ""      // the question the answer belongs to
+    property bool answering: false
+    property string answerErr: ""
+    readonly property bool answerShown: mode === "claude" && !!answerFor
+
+    function ask() {
+        if (!arg) { card.nope(); return; }
+        if (askProc.running) askProc.running = false;
+        answer = ""; answerErr = ""; answerFor = arg; answering = true;
+        // stdin from /dev/null: with an open, silent stdin `claude -p` waits
+        // 3 s for piped input before it starts.
+        askProc.command = ["sh", "-c", 'exec "$@" </dev/null', "sh", "claude", "-p", "--model", askModel, "--tools", "", "--no-session-persistence",
+                           "--strict-mcp-config", "--setting-sources", "", "--output-format", "stream-json",
+                           "--include-partial-messages", "--verbose", "--system-prompt", askSystem, arg];
+        askProc.running = true;
+        askTimeout.restart();
+    }
+    function stopAnswer() {
+        askTimeout.stop();
+        if (askProc.running) askProc.running = false;
+        if (answering && !answer) answerErr = "Stopped";
+        answering = false;
+    }
+    function clearAnswer() {
+        stopAnswer();
+        answer = ""; answerErr = ""; answerFor = "";
+    }
+    Timer { id: askTimeout; interval: 45000; onTriggered: { root.stopAnswer(); if (!root.answer) root.answerErr = "Claude took too long"; } }
+
+    Process {
+        id: askProc
+        workingDirectory: root.rt
+        stdout: SplitParser {
+            onRead: (line) => {
+                let d;
+                try { d = JSON.parse(line); } catch (e) { return; }
+                if (d.type === "stream_event" && d.event && d.event.type === "content_block_delta"
+                        && d.event.delta && d.event.delta.type === "text_delta")
+                    root.answer += d.event.delta.text;
+                else if (d.type === "result" && d.is_error)
+                    root.answerErr = String(d.result || "Claude couldn't answer").slice(0, 160);
+            }
+        }
+        onExited: (code) => {
+            askTimeout.stop();
+            if (!root.answering) return;
+            root.answering = false;
+            if (!root.answer && !root.answerErr) root.answerErr = code === 0 ? "No answer" : "Claude couldn't answer (is it logged in?)";
+            if (root.answer) card.answered();
+        }
+    }
+
+    // ---- footer -------------------------------------------------------------
+    readonly property string footerLeft: listening ? (voxState === "recording" ? "Listening" : "Transcribing")
+        : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
+        : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
+        : mode === "clip" ? "Klipper · " + clips.length + " items"
+        : mode === "emoji" ? emojis.length + " emoji"
+        : mode === "run" ? "kitty"
+        : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
+    readonly property var footerHints: {
+        if (listening) return [["Alt+Z", "Stop"], ["Esc", "Cancel"]];
+        if (mode === "claude") {
+            if (answering) return [["Esc", "Stop"]];
+            if (answer) return [["↵", "Copy"], ["⇧ ↵", "Continue in Claude Code"]];
+            return [["↵", "Ask"], ["⇧ ↵", "Open in Claude Code"]];
+        }
+        if (mode === "clip" || mode === "emoji") return [["↵", "Paste"], ["⇧ ↵", "Copy"]];
+        if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
+        if (mode === "run") return [["↵", "Run"]];
+        if (!arg) return [["?", "Ask"], ["=", "Calc"], ["v", "Clipboard"], [":", "Emoji"]];
+        return [["↵", "Open"], ["Esc", "Close"]];
+    }
+
     // ---- run ----------------------------------------------------------------
     // copyOnly (Shift+Enter): clipboard and emoji rows copy without pasting
     function activate(i, copyOnly) {
         const it = results[i];
         if (!it || closeLater.running) { if (!it) card.nope(); return; }
+        if (it.claudeAsk) {
+            if (!arg) { card.nope(); return; }
+            if (copyOnly) {            // Shift+Enter: continue in Claude Code
+                stopAnswer();
+                Quickshell.execDetached([bin + "/agent-launch", arg]);
+                launchOut(false, true);
+            } else if (answer && answerFor === arg && !answering) {
+                Quickshell.execDetached(["wl-copy", "--", answer]);
+                launchOut(true, false);
+            } else if (!answering) {
+                ask();
+            }
+            return;
+        }
         if (it.setQuery) {
             input.text = it.setQuery; query = it.setQuery; input.cursorPosition = it.setQuery.length;
             return;
@@ -694,6 +811,8 @@ ShellRoot {
         mask: Region { item: root.shown ? outside : null }
         WlrLayershell.layer: root.shown || card.opacity > 0 ? WlrLayer.Overlay : WlrLayer.Background
         WlrLayershell.namespace: "agent-launcher"
+        // Frosted glass: the compositor blurs whatever is behind the card.
+        BackgroundEffect.blurRegion: Region { item: card.opacity > 0.6 ? box : null; radius: box.radius }
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         MouseArea {
@@ -725,6 +844,12 @@ ShellRoot {
                 NumberAnimation { target: card; property: "shake"; to: -5; duration: 65; easing.type: Easing.InOutQuad }
                 NumberAnimation { target: card; property: "shake"; to: 3;  duration: 60; easing.type: Easing.InOutQuad }
                 NumberAnimation { target: card; property: "shake"; to: 0;  duration: 60; easing.type: Easing.OutQuad }
+            }
+            // an answer finished: the robot hops and double-blinks, pleased
+            function answered() {
+                if (!root.motion) return;
+                hop.restart();
+                doubleBlink.restart();
             }
             function celebrate(emoji) {
                 if (!root.motion || !list.currentItem) return;
@@ -763,7 +888,8 @@ ShellRoot {
                     radius: box.radius + (index + 1) * 3
                     color: "transparent"
                     border.width: 3
-                    border.color: root.tint(root.cTint, (ring.active ? 0.16 : 0.10) - index * (ring.active ? 0.035 : 0.022))
+                    border.color: root.tint(root.cTint, (ring.active ? 0.16 : 0.10) + root.micLevel * 0.22
+                                                        - index * (ring.active ? 0.035 : 0.022))
                 }
             }
 
@@ -771,8 +897,18 @@ ShellRoot {
                 id: box
                 width: parent.width
                 height: col.height + 20
-                radius: 18
+                radius: 20
                 color: root.cBase
+                // glass sheen: a faint light along the top edge
+                Rectangle {
+                    x: 24; width: parent.width - 48; y: 1; height: 1
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "transparent" }
+                        GradientStop { position: 0.5; color: root.tint(root.cFg, 0.22) }
+                        GradientStop { position: 1; color: "transparent" }
+                    }
+                }
                 border.width: 1
                 border.color: root.tint(root.cTint, 0.12)
 
@@ -822,6 +958,9 @@ ShellRoot {
                                 scale: 1.3                // a size up from the other mode icons
                                 property real lid: 0      // 0 open .. 1 shut
                                 property real look: 0     // eyes glance: -1 left .. 1 right
+                                property real talk: 0     // mouth: 0 closed .. 1 open
+                                readonly property bool thinking: root.answering && !root.answer
+                                readonly property bool talking: root.answering && !!root.answer
                                 Behavior on look { enabled: root.motion; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 readonly property color ink: "#14161a"
                                 Rectangle { x: 11; y: 1; width: 2; height: 5; color: root.cTint }
@@ -848,7 +987,11 @@ ShellRoot {
                                             color: robot.ink
                                         }
                                     }
-                                    Rectangle { x: 7; y: 12; width: 6; height: 1.6; radius: 0.8; color: robot.ink }
+                                    Rectangle {
+                                        x: 7; width: 6; radius: 0.8; color: robot.ink
+                                        height: 1.6 + robot.talk * 2.6
+                                        y: 12 - robot.talk * 1.2
+                                    }
                                 }
                             }
                             Connections {
@@ -886,8 +1029,33 @@ ShellRoot {
                                 NumberAnimation { to: -2.5; duration: 700; easing.type: Easing.InOutSine }
                                 NumberAnimation { to: 1.5; duration: 700; easing.type: Easing.InOutSine }
                             }
+                            // Thinking: eyes dart side to side and the antenna pulses.
                             Timer {
-                                running: root.mode === "claude" && root.shown && root.motion
+                                running: robot.thinking && root.motion
+                                repeat: true
+                                interval: 260
+                                onTriggered: robot.look = robot.look > 0 ? -1 : 1
+                                onRunningChanged: if (!running) robot.look = 0
+                            }
+                            SequentialAnimation {
+                                running: robot.thinking && root.motion
+                                loops: Animation.Infinite
+                                onRunningChanged: if (!running) antennaBall.scale = 1
+                                NumberAnimation { target: antennaBall; property: "scale"; to: 1.7; duration: 300; easing.type: Easing.OutQuad }
+                                NumberAnimation { target: antennaBall; property: "scale"; to: 1; duration: 300; easing.type: Easing.InQuad }
+                            }
+                            // Talking while the answer streams in.
+                            SequentialAnimation {
+                                running: robot.talking && root.motion
+                                loops: Animation.Infinite
+                                onRunningChanged: if (!running) robot.talk = 0
+                                NumberAnimation { target: robot; property: "talk"; to: 1; duration: 90 }
+                                NumberAnimation { target: robot; property: "talk"; to: 0.2; duration: 110 }
+                                NumberAnimation { target: robot; property: "talk"; to: 0.8; duration: 80 }
+                                NumberAnimation { target: robot; property: "talk"; to: 0; duration: 120 }
+                            }
+                            Timer {
+                                running: root.mode === "claude" && root.shown && root.motion && !root.answering
                                 repeat: true
                                 interval: 2600
                                 onTriggered: {
@@ -966,7 +1134,7 @@ ShellRoot {
                             Keys.onPressed: (ev) => {
                                 const n = root.results.length;
                                 const ctrl = ev.modifiers & Qt.ControlModifier;
-                                if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.hide(); }
+                                if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                 else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
                                 else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
                                 else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
@@ -1015,8 +1183,27 @@ ShellRoot {
                             radius: 17
                             color: root.listening ? root.tint(root.cRec, 0.25)
                                    : micArea.containsMouse ? root.tint(root.cFg, 0.08) : "transparent"
+                            // level bars replace the mic while you speak
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 3
+                                visible: root.listening && root.voxState === "recording" && root.motion
+                                Repeater {
+                                    model: 5
+                                    Rectangle {
+                                        required property int index
+                                        readonly property real shape: [0.55, 0.85, 1, 0.8, 0.5][index]
+                                        width: 3; radius: 1.5
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 4 + 18 * Math.min(1, root.micLevel * shape * (0.8 + 0.4 * Math.random()))
+                                        color: root.cRec
+                                        Behavior on height { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+                                    }
+                                }
+                            }
                             Text {
                                 id: micGlyph
+                                visible: !(root.listening && root.voxState === "recording" && root.motion)
                                 anchors.centerIn: parent
                                 text: root.listening && root.voxState !== "recording" ? "\u{F051F}" : "\u{F036C}"
                                 color: root.listening ? root.cRec : root.cMuted
@@ -1041,8 +1228,119 @@ ShellRoot {
 
                     Rectangle {
                         width: parent.width; height: 1
-                        visible: list.count > 0 || shrug.visible
+                        visible: (list.visible && list.count > 0) || shrug.visible || answerPanel.visible
                         color: root.tint(root.cFg, 0.08)
+                    }
+
+                    // Ask Claude: the answer streams in here
+                    Item {
+                        id: answerPanel
+                        width: parent.width
+                        visible: root.answerShown
+                        clip: true
+                        height: !visible ? 0 : skeleton.visible ? 78
+                              : errLine.visible ? 46 : Math.min(answerCol.height, 340) + 24
+                        Behavior on height { enabled: root.motion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                        // waiting for the first words: shimmering placeholder lines
+                        Column {
+                            id: skeleton
+                            visible: root.answering && !root.answer
+                            x: 18; y: 16
+                            spacing: 11
+                            Repeater {
+                                model: [0.9, 0.74, 0.48]
+                                Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    width: (answerPanel.width - 36) * modelData
+                                    height: 11; radius: 5.5
+                                    color: root.tint(root.cFg, 0.07)
+                                    clip: true
+                                    Rectangle {
+                                        width: 140; height: parent.height
+                                        gradient: Gradient {
+                                            orientation: Gradient.Horizontal
+                                            GradientStop { position: 0; color: "transparent" }
+                                            GradientStop { position: 0.5; color: root.tint(root.cTint, 0.38) }
+                                            GradientStop { position: 1; color: "transparent" }
+                                        }
+                                        NumberAnimation on x {
+                                            running: skeleton.visible && root.motion
+                                            loops: Animation.Infinite
+                                            from: -140 - index * 60; to: answerPanel.width
+                                            duration: 1100
+                                            easing.type: Easing.InOutSine
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row {
+                            id: errLine
+                            visible: !!root.answerErr && !root.answer
+                            x: 18; anchors.verticalCenter: parent.verticalCenter
+                            spacing: 10
+                            Text { text: "\u{F0028}"; color: root.cMuted; font.family: root.glyphFont; font.pixelSize: 18 }
+                            Text { text: root.answerErr; color: root.cMuted; font.family: root.uiFont; font.pixelSize: 15 }
+                        }
+
+                        Flickable {
+                            id: answerFlick
+                            visible: !!root.answer
+                            x: 20; y: 12
+                            width: parent.width - 40
+                            height: Math.min(answerCol.height, 340)
+                            contentHeight: answerCol.height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: contentHeight > height
+                            Column {
+                                id: answerCol
+                                width: answerFlick.width
+                                spacing: 6
+                                TextEdit {
+                                    id: answerText
+                                    width: parent.width
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    textFormat: TextEdit.MarkdownText
+                                    text: root.answer
+                                    color: root.cFg
+                                    selectionColor: root.cTint
+                                    font.family: root.uiFont
+                                    font.pixelSize: 16
+                                    onLinkActivated: (link) => Qt.openUrlExternally(link)
+                                    // follow the text as it streams in
+                                    onTextChanged: if (root.answering) Qt.callLater(() => answerFlick.contentY =
+                                        Math.max(0, answerFlick.contentHeight - answerFlick.height))
+                                }
+                                // typing dots while more is coming
+                                Row {
+                                    visible: root.answering
+                                    spacing: 5
+                                    height: visible ? 10 : 0
+                                    Repeater {
+                                        model: 3
+                                        Rectangle {
+                                            required property int index
+                                            width: 6; height: 6; radius: 3
+                                            color: root.cTint
+                                            SequentialAnimation on opacity {
+                                                running: root.answering && root.motion
+                                                loops: Animation.Infinite
+                                                PauseAnimation { duration: index * 140 }
+                                                NumberAnimation { to: 0.2; duration: 280 }
+                                                NumberAnimation { to: 1; duration: 280 }
+                                                PauseAnimation { duration: (2 - index) * 140 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // nothing matched
@@ -1081,7 +1379,8 @@ ShellRoot {
                     ListView {
                         id: list
                         width: parent.width
-                        height: count * 56
+                        visible: !root.answerShown
+                        height: visible ? contentHeight : 0
                         interactive: false
                         model: root.results
                         currentIndex: root.sel
@@ -1089,10 +1388,16 @@ ShellRoot {
                         highlightFollowsCurrentItem: false
                         highlight: Rectangle {
                             width: list.width
-                            height: 56
+                            height: list.currentItem ? list.currentItem.height : 56
                             y: list.currentItem ? list.currentItem.y : 0
                             radius: 12
-                            color: root.tint(root.cTint, 0.18)
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: root.tint(root.cTint, 0.26) }
+                                GradientStop { position: 1; color: root.tint(root.cTint, 0.07) }
+                            }
+                            border.width: 1
+                            border.color: root.tint(root.cTint, 0.18)
                             Behavior on y {
                                 enabled: root.motion
                                 NumberAnimation { duration: 190; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
@@ -1118,7 +1423,25 @@ ShellRoot {
                                 NumberAnimation { target: iconBox; property: "rotation"; to: 0; duration: 140; easing.type: Easing.OutBack }
                             }
                             width: list.width
-                            height: 56
+                            // the calculator answer gets a big row of its own
+                            readonly property bool hero: !!row.modelData.calc && !!root.calcOut
+                            height: hero ? 86 : 56
+
+                            // rows cascade in: a quick fade and slide, a little later each
+                            opacity: root.motion ? 0 : 1
+                            transform: Translate { id: rowShift; x: root.motion ? 10 : 0 }
+                            Component.onCompleted: if (root.motion) cascade.start()
+                            ParallelAnimation {
+                                id: cascade
+                                SequentialAnimation {
+                                    PauseAnimation { duration: Math.min(row.index, 7) * 18 }
+                                    NumberAnimation { target: row; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                                }
+                                SequentialAnimation {
+                                    PauseAnimation { duration: Math.min(row.index, 7) * 18 }
+                                    NumberAnimation { target: rowShift; property: "x"; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                                }
+                            }
 
                             MouseArea {
                                 anchors.fill: parent
@@ -1167,23 +1490,111 @@ ShellRoot {
                                 spacing: 1
                                 Text {
                                     width: parent.width
+                                    id: titleText
                                     text: row.modelData.title
-                                    color: root.cFg
+                                    color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
                                     font.family: root.uiFont
-                                    font.pixelSize: 17
-                                    font.weight: row.current ? Font.DemiBold : Font.Normal
+                                    font.pixelSize: row.hero ? 36 : 17
+                                    font.weight: row.current || row.hero ? Font.DemiBold : Font.Normal
+                                    font.letterSpacing: row.hero ? -0.6 : 0
+                                    transformOrigin: Item.Left
+                                    // a new answer pops
+                                    Connections {
+                                        target: root
+                                        function onCalcOutChanged() { if (row.hero && root.motion) calcPop.restart(); }
+                                    }
+                                    SequentialAnimation {
+                                        id: calcPop
+                                        NumberAnimation { target: titleText; property: "scale"; to: 1.08; duration: 70; easing.type: Easing.OutQuad }
+                                        NumberAnimation { target: titleText; property: "scale"; to: 1; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 2.5 }
+                                    }
                                     font.features: { "tnum": 1 }
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     width: parent.width
                                     visible: !!row.modelData.sub
-                                    text: (row.modelData.sub || "")
-                                          + (row.current && row.modelData.pasteHint ? "  ·  Enter pastes, Shift+Enter copies" : "")
+                                    text: row.modelData.sub || ""
                                     color: root.cMuted
                                     font.family: root.uiFont
                                     font.pixelSize: 13
                                     elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+
+                    // footer: what the keys do right now
+                    Item {
+                        width: parent.width
+                        height: 34
+                        Rectangle { width: parent.width; height: 1; color: root.tint(root.cFg, 0.07) }
+                        Row {
+                            x: 12; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
+                            spacing: 7
+                            Rectangle {
+                                width: 7; height: 7; radius: 3.5
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: root.cTint
+                                SequentialAnimation on opacity {
+                                    running: (root.answering || root.listening) && root.motion
+                                    loops: Animation.Infinite
+                                    onRunningChanged: if (!running) parent.opacity = 1
+                                    NumberAnimation { to: 0.25; duration: 450 }
+                                    NumberAnimation { to: 1; duration: 450 }
+                                }
+                            }
+                            Text {
+                                text: root.footerLeft
+                                color: root.cMuted
+                                font.family: root.uiFont
+                                font.pixelSize: 13
+                            }
+                        }
+                        Row {
+                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter
+                                      verticalCenterOffset: 3 }
+                            spacing: 14
+                            Repeater {
+                                model: root.footerHints
+                                Row {
+                                    required property var modelData
+                                    spacing: 6
+                                    Repeater {
+                                        model: modelData[0].split(" ")
+                                        Rectangle {
+                                            required property var modelData
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.max(20, keyText.implicitWidth + 10)
+                                            height: 20
+                                            radius: 5
+                                            color: root.tint(root.cFg, 0.07)
+                                            border.width: 1
+                                            border.color: root.tint(root.cFg, 0.12)
+                                            Rectangle {   // keycap lip
+                                                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
+                                                height: 2; radius: 1
+                                                color: root.tint("#000000", 0.25)
+                                            }
+                                            Text {
+                                                id: keyText
+                                                anchors.centerIn: parent
+                                                anchors.verticalCenterOffset: -1
+                                                text: modelData
+                                                color: root.cFg
+                                                font.family: root.uiFont
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData[1]
+                                        color: root.cMuted
+                                        font.family: root.uiFont
+                                        font.pixelSize: 13
+                                    }
                                 }
                             }
                         }

@@ -175,7 +175,10 @@ case ${1:-} in
         ;;
     --confirm)
         choice=$(note normal "Reminder set" "${3#Reminder set for }" --action=cancel="Cancel" --wait)
-        [ "$choice" = cancel ] && cancel "$2" >/dev/null && note low "Reminder cancelled" "${3#*: }"
+        if [ "$choice" = cancel ] && cancel "$2" >/dev/null; then
+            note low "Reminder cancelled" "${3#*: }"
+        fi
+        exit 0   # a dismissed or expired notification isn't a failure
         ;;
     list|ls|"") list ;;
     cancel|rm) cancel "${2:-}" ;;

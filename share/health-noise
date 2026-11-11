@@ -1,0 +1,5 @@
+# One grep -E pattern per line. A finding that matches is listed as known noise
+# in the report instead of counting toward the notification. Keep them narrow.
+
+# Plasma's splash screen exits with status 1 at every login
+org\.kde\.KSplash@

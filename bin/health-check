@@ -1,0 +1,213 @@
+#!/bin/bash
+# Weekly system health check: failed units, unit failures and crashes over
+# the past week, suspends that never woke, disks, temperatures, SMART
+# warnings, updates, .pacnew files and backups. Writes a report and, with
+# --notify, sends a one-line summary with "Review with Claude".
+#
+# usage: health-check [--days N] [--notify]
+#
+# Runs from health-check.timer (Sundays). No root needed. Lines matching a
+# pattern in ~/.config/agent-kit/health-noise are left out of the findings.
+
+set -u
+export LC_ALL=C
+
+DAYS=7
+NOTIFY=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --days) DAYS=$2; shift ;;
+        --notify) NOTIFY=1 ;;
+        *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+    esac
+    shift
+done
+
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/agent-kit
+REPORTS=$STATE/health
+NOISE=$CONF/health-noise
+KEEP_REPORTS=20
+SINCE="-${DAYS}d"
+mkdir -p "$REPORTS"
+report=$REPORTS/health-$(date +%Y%m%d-%H%M).md
+
+problems=()     # needs action
+attention=()    # worth a look
+infos=()        # context
+add() { local level=$1; shift
+    if [ -s "$NOISE" ] && printf '%s\n' "$*" | grep -qEf <(grep -vE '^\s*(#|$)' "$NOISE"); then
+        infos+=("(known noise) $*"); return
+    fi
+    case $level in problem) problems+=("$*") ;; attention) attention+=("$*") ;; *) infos+=("$*") ;; esac
+}
+details=""
+section() { details+=$'\n'"## $1"$'\n\n'"$2"$'\n'; }
+
+# --- units -------------------------------------------------------------------
+failed_sys=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+failed_usr=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+for u in $failed_sys; do add problem "unit failed now: $u (system)"; done
+for u in $failed_usr; do add problem "unit failed now: $u (user)"; done
+
+# The system journal also holds the user managers' messages (when readable,
+# e.g. in the systemd-journal or wheel group); otherwise read the user's own.
+# Instance names are grouped: app-foo@<hash>, KSplash@3, reminder-confirm-<pid>.
+if journalctl -q --since "$SINCE" _SYSTEMD_USER_UNIT=init.scope -n 1 -o cat --no-pager 2>/dev/null | grep -q .; then
+    jflags=()
+else
+    jflags=(--user)
+fi
+unit_fails=$( { journalctl --since "$SINCE" -o cat --no-pager 2>/dev/null
+                (( ${#jflags[@]} )) && journalctl "${jflags[@]}" --since "$SINCE" -o cat --no-pager 2>/dev/null; } |
+    sed -n "s/^\(.*\): Failed with result '\(.*\)'\.$/\1 \2/p" |
+    sed -E 's/@[0-9a-f]{32}\./@…./; s/@[0-9]+\./@N./; s/-[0-9]+\.service/-N.service/' |
+    sort | uniq -c | sort -rn)
+while read -r n unit result; do
+    [ -n "${unit:-}" ] || continue
+    [ "$result" = core-dump ] && continue    # listed under crashes
+    add attention "unit failure: $unit ($result) x$n"
+done <<<"$unit_fails"
+section "Unit failures (last $DAYS days)" "\`\`\`
+${unit_fails:-none}
+\`\`\`"
+
+# --- crashes -----------------------------------------------------------------
+dumps=$(coredumpctl list --since="$SINCE" --no-legend --json=short --no-pager 2>/dev/null |
+    jq -r '.[] | "\(.time / 1000000 | strftime("%Y-%m-%d %H:%M")) \(.sig) \(.exe)"' 2>/dev/null)
+if [ -n "$dumps" ]; then
+    while read -r n exe; do
+        add attention "crash: $exe x$n"
+    done < <(awk '{print $NF}' <<<"$dumps" | sort | uniq -c | sort -rn)
+fi
+section "Core dumps (systemd-coredump)" "\`\`\`
+${dumps:-none}
+\`\`\`"
+
+ff=$(find "$HOME/.mozilla/firefox" "$HOME/.config/mozilla/firefox" -name '*.dmp' -mtime "-$DAYS" 2>/dev/null)
+[ -z "$ff" ] || add attention "crash: firefox x$(wc -l <<<"$ff") (minidumps)"
+
+lockups=$(last -x --since "-${DAYS}days" 2>/dev/null | grep -i crash)
+[ -z "$lockups" ] || add problem "unclean shutdown x$(wc -l <<<"$lockups") (crash, hang or power loss; see last -x)"
+
+entered=$(journalctl --since "$SINCE" -t systemd-sleep -o cat --no-pager 2>/dev/null | grep -c "Performing sleep operation")
+woke=$(journalctl --since "$SINCE" -t systemd-sleep -o cat --no-pager 2>/dev/null | grep -c "System returned from sleep")
+if (( entered > woke )); then
+    add problem "suspend never woke: $((entered - woke)) of $entered (likely a hard lockup)"
+else
+    add info "suspends: $entered, all woke"
+fi
+
+kerr=$(journalctl -k --since "$SINCE" -p err -o cat --no-pager 2>/dev/null |
+    sed -E 's/[0-9a-f]{8,}/#/g; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -15)
+section "Kernel errors, grouped (numbers masked)" "\`\`\`
+${kerr:-none}
+\`\`\`"
+
+# --- disks and temperatures --------------------------------------------------
+disks=$(df -l -P -x tmpfs -x devtmpfs -x efivarfs -x overlay -x squashfs 2>/dev/null |
+    awk 'NR > 1 && !seen[$1]++ {print $5, $6}')
+while read -r pct mnt; do
+    p=${pct%\%}
+    [[ $p =~ ^[0-9]+$ ]] || continue
+    if (( p >= 90 )); then add problem "disk $mnt $pct full"
+    elif (( p >= 80 )); then add attention "disk $mnt $pct full"; fi
+done <<<"$disks"
+section "Disk use" "\`\`\`
+$disks
+\`\`\`"
+
+temps=$(sensors -j 2>/dev/null | jq -r '
+    to_entries[] | .key as $chip | .value | to_entries[] | select(.value | type == "object") |
+    .key as $feat | .value | to_entries[] | select(.key | test("^temp[0-9]+_input$")) |
+    "\(.value | floor) \($chip) \($feat)"' 2>/dev/null | sort -rn)
+hot=$(awk '$1 >= 90' <<<"$temps")
+[ -z "$hot" ] || add problem "running hot now: $(head -1 <<<"$hot")"
+section "Temperatures now (°C)" "\`\`\`
+${temps:-sensors not available}
+\`\`\`"
+
+smart=$(journalctl -u smartd --since "$SINCE" -p warning -o cat --no-pager 2>/dev/null | head -20)
+[ -z "$smart" ] || add problem "SMART warnings: $(wc -l <<<"$smart") (see report)"
+[ -z "$smart" ] || section "smartd warnings" "\`\`\`
+$smart
+\`\`\`"
+
+# --- packages ----------------------------------------------------------------
+pacnew=$(find /etc \( -name '*.pacnew' -o -name '*.pacsave' \) 2>/dev/null)
+[ -z "$pacnew" ] || add attention ".pacnew/.pacsave files: $(wc -l <<<"$pacnew")"
+last_up=$(grep -E '\[ALPM\] upgraded ' /var/log/pacman.log 2>/dev/null | tail -1 | grep -oE '^\[[^]]+\]' | tr -d '[]')
+if [ -n "$last_up" ]; then
+    age=$(( ( $(date +%s) - $(date -d "$last_up" +%s) ) / 86400 ))
+    pending=$(timeout 60 checkupdates 2>/dev/null | wc -l)
+    if (( age >= 14 && pending > 0 )); then add attention "last update $age days ago, $pending pending"
+    else add info "last update $age days ago, $pending pending"; fi
+fi
+orphans=$(pacman -Qtdq 2>/dev/null | wc -l)
+(( orphans == 0 )) || add info "orphan packages: $orphans"
+section "Packages" "pacnew/pacsave:
+\`\`\`
+${pacnew:-none}
+\`\`\`
+last upgrade: ${last_up:-unknown}"
+
+# --- backups (Kup) -----------------------------------------------------------
+if [ -f "$HOME/.config/kuprc" ]; then
+    kup=$(sed -n 's/^Last complete backup=//p' "$HOME/.config/kuprc" | head -1)
+    if [ -n "$kup" ]; then
+        IFS=, read -r y mo d h mi _ <<<"$kup"
+        ts=$(date -u -d "$y-$mo-$d $h:$mi" +%s 2>/dev/null || echo 0)
+        hrs=$(( ( $(date +%s) - ts ) / 3600 ))
+        if (( hrs >= 48 )); then add attention "last Kup backup $hrs hours ago"
+        else add info "last Kup backup $hrs hours ago"; fi
+    else
+        add attention "Kup has no completed backup recorded"
+    fi
+fi
+
+# --- report ------------------------------------------------------------------
+if (( ${#problems[@]} )); then status=problem
+elif (( ${#attention[@]} )); then status=attention
+else status=ok; fi
+
+list() { local x; for x in "$@"; do printf -- '- %s\n' "$x"; done; }
+{
+    echo "# Health check $(date '+%Y-%m-%d %H:%M') on $(hostname)"
+    echo
+    echo "Status: **$status**, last $DAYS days. Boot: $(uptime -p 2>/dev/null)."
+    echo
+    echo "### Problems"; echo; (( ${#problems[@]} )) && list "${problems[@]}" || echo "none"; echo
+    echo "### Worth a look"; echo; (( ${#attention[@]} )) && list "${attention[@]}" || echo "none"; echo
+    echo "### Context"; echo; (( ${#infos[@]} )) && list "${infos[@]}" || echo "none"
+    printf '%s' "$details"
+} >"$report"
+ls -1t "$REPORTS"/health-*.md 2>/dev/null | tail -n +$((KEEP_REPORTS + 1)) | xargs -r rm -f
+
+n=$(( ${#problems[@]} + ${#attention[@]} ))
+case $status in
+    ok) title="Health check: all clear"; body="Nothing to look at this week." ;;
+    *)  title="Health check: $n thing$([ "$n" = 1 ] || echo s) to look at"
+        body=$(printf '%s\n' "${problems[@]}" "${attention[@]}" | sed '/^$/d' | head -3)
+        (( n > 3 )) && body+=$'\n'"…and $((n - 3)) more" ;;
+esac
+echo "$title"
+echo "$report"
+
+if [ -n "$NOTIFY" ]; then
+    case $status in
+        problem) icon=dialog-error; urgency=critical ;;
+        attention) icon=dialog-warning; urgency=normal ;;
+        *) icon=checkmark; urgency=low ;;
+    esac
+    command -v rgb-cue >/dev/null && case $status in
+        problem) rgb-cue update-problem ;; attention) rgb-cue update-attention ;; *) rgb-cue update-ok ;;
+    esac
+    choice=$(notify-send -a "Health check" -i "$icon" -u "$urgency" \
+        --action=review="Review with Claude" --action=report="Show report" --wait \
+        "$title" "$body")
+    case $choice in
+        review) "$HOME/.local/bin/agent-launch" "/review-health $report" ;;
+        report) xdg-open "$report" ;;
+    esac
+fi
+exit 0

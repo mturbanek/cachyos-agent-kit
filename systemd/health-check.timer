@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly system health check (agent-kit)
+
+[Timer]
+OnCalendar=Sun 10:00
+# Missed while the PC was off or asleep: run soon after it's back.
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
