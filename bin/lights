@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Set the PC's RGB lighting through the OpenRGB SDK server.
+
+usage: lights on               your usual lighting (OpenRGB's open_profile, e.g. White)
+       lights off              everything dark
+       lights <color>          red, orange, amber, yellow, green, teal, cyan, blue,
+                               purple, pink, white, warm, or #rrggbb
+       lights <profile>        load an OpenRGB profile by name
+       lights list             name<TAB>#hex | profile | on | off, one per line (for the launcher)
+
+Changes last until the next profile load (wake from sleep and login load the
+open/resume profile again). Needs OpenRGB running with --server.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent),
+                str(Path.home() / ".local/share/agent-kit/python")]
+from openrgb_sdk import Client, rgb  # noqa: E402
+
+CONF = Path.home() / ".config/OpenRGB"
+COLORS = {
+    "red": (255, 0, 0), "orange": (255, 80, 0), "amber": (255, 150, 0),
+    "yellow": (255, 220, 0), "green": (0, 255, 40), "teal": (0, 200, 150),
+    "cyan": (0, 220, 255), "blue": (0, 40, 255), "purple": (150, 0, 255),
+    "pink": (255, 40, 160), "white": (255, 255, 255), "warm": (255, 170, 90),
+}
+
+
+def settings():
+    try:
+        return json.loads((CONF / "OpenRGB.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def profiles():
+    return sorted(p.stem for p in (CONF / "profiles").glob("*.json"))
+
+
+def solid(client, color):
+    off = color == (0, 0, 0)
+    for c in client.controllers():
+        if off and c.mode_index("Off") is not None:
+            client.set_mode(c, c.mode_index("Off"))
+            continue
+        i = c.mode_index("Static", "Solid Color")
+        if i is not None:
+            client.set_mode(c, i, [rgb(*color)])
+            continue
+        i = c.mode_index("Direct")
+        if i is not None:
+            client.set_mode(c, i)
+            client.set_leds(c, [rgb(*color)] * len(c.leds))
+
+
+def main():
+    arg = " ".join(sys.argv[1:]).strip()
+    if not arg or arg in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if arg else 2
+    if arg == "list":
+        rows = ["on\ton", "off\toff"]
+        rows += [f"{n}\t#{r:02x}{g:02x}{b:02x}" for n, (r, g, b) in COLORS.items()]
+        rows += [f"{p}\tprofile" for p in profiles()]
+        print("\n".join(rows))
+        return 0
+
+    cfg = settings()
+    port = int(cfg.get("Server", {}).get("default_port", 6742))
+    want = arg.lower()
+    profile = next((p for p in profiles() if p.lower() == want), None)
+    if want == "on":
+        profile = cfg.get("ProfileManager", {}).get("open_profile", {}).get("name") or "White"
+    hexm = re.fullmatch(r"#?([0-9a-f]{6})", want)
+    if profile is None and want != "off" and want not in COLORS and not hexm:
+        print(f"lights: don't know '{arg}' (try: lights list)", file=sys.stderr)
+        return 2
+    try:
+        client = Client(port=port, name="agent-kit lights")
+    except OSError:
+        print(f"lights: OpenRGB isn't reachable on port {port}", file=sys.stderr)
+        return 1
+    try:
+        if profile:
+            client.load_profile(profile)
+        elif want == "off":
+            solid(client, (0, 0, 0))
+        else:
+            color = COLORS.get(want) or tuple(int(hexm[1][i:i + 2], 16) for i in (0, 2, 4))
+            solid(client, color)
+        client.controllers()  # a round trip, so every update is sent before closing
+    finally:
+        client.close()
+    return 0
+
+
+sys.exit(main())

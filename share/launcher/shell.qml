@@ -6,7 +6,11 @@
 //   ? text      ask Claude (opens Claude Code with the prompt, via agent-launch)
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
-//   lock / sleep / restart / shut down / log out   are searchable too
+//   v text      clipboard history (Klipper); Enter pastes, Shift+Enter copies
+//   : text      emoji (Plasma's emoji list); Enter pastes, Shift+Enter copies
+//   lock / sleep / restart / shut down / log out   are searchable too, and so
+//   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
+//   (bin/lights, OpenRGB), nas (opens the NAS mount)
 //   Alt+Z (or the mic)  speak instead of typing (dictation add-on)
 //
 // Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes.
@@ -61,7 +65,9 @@ ShellRoot {
     readonly property color cMode: listening ? cRec
                                  : mode === "claude" ? "#D97757"
                                  : mode === "calc" ? "#3CC6B5"
-                                 : mode === "run" ? "#5BC97A" : cAccent
+                                 : mode === "run" ? "#5BC97A"
+                                 : mode === "clip" ? "#A78BFA"
+                                 : mode === "emoji" ? "#F5C542" : cAccent
     property color cTint: cMode                 // cMode, cross-faded
     Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
@@ -74,6 +80,7 @@ ShellRoot {
         return "";
     }
     readonly property string glyphFont: "MesloLGL Nerd Font Propo"
+    readonly property string emojiFont: "Noto Color Emoji"
 
     // Motion off when Plasma's animation speed is set to instant.
     property bool motion: true
@@ -164,17 +171,23 @@ ShellRoot {
                     : h < 18 ? "Afternoon \u2726  Where to?"
                     : "Evening \u2726  What'll it be?";
         const tips = ["Try  = 3 ft to cm", "Try  ? why is the sky blue", "> htop  runs it in a terminal",
-                      "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around"];
+                      "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around",
+                      "v  digs through your clipboard", ": party  finds an emoji"];
+        if (lightNames.length) tips.push("Try  lights purple");
         if (hasVoice) tips.push("Alt+Z, then just say it");
         return Math.random() < 0.5 ? hello : "\u2726  " + tips[Math.floor(Math.random() * tips.length)];
     }
     // Something ran: sparkles from its icon, a keyboard ripple, then close.
-    function launchOut(isCalc) {
+    // copy: say "Copied" and linger a moment; ripple: false for lights
+    // commands (rgb-cues would restore the old colors after its ripple);
+    // emoji: the confetti is made of that emoji.
+    function launchOut(copy, ripple, emoji) {
         launched = true;
-        copied = !!isCalc;
-        Quickshell.execDetached([home + "/.local/bin/rgb-cue", "launch", String(cMode)]);
-        card.celebrate();
-        closeLater.interval = !motion ? 1 : isCalc ? 420 : 170;
+        copied = !!copy;
+        if (ripple !== false)
+            Quickshell.execDetached([home + "/.local/bin/rgb-cue", "launch", String(cMode)]);
+        card.celebrate(emoji || "");
+        closeLater.interval = !motion ? 1 : copy ? 420 : 170;
         closeLater.restart();
     }
     Timer { id: closeLater; onTriggered: root.hide() }
@@ -328,6 +341,137 @@ ShellRoot {
             .trim();
     }
 
+    // ---- clipboard, emoji, home controls ------------------------------------
+    readonly property string bin: home + "/.local/bin"
+    property var clips: []          // Klipper history, newest first
+    property string clipNote: ""    // shown when the history can't be read
+    property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
+    property var lightNames: []     // [[name, "#hex" | "profile" | "on" | "off"], ...] from `lights list`
+    property bool haveTv: false
+    property bool haveNas: false
+    readonly property string tvPy: home + "/.local/share/lgtv/venv/bin/python"
+    readonly property string tvScript: home + "/.local/share/lgtv/tvctl.py"
+    readonly property string nasPath: "/mnt/nas"
+
+    // Klipper's history, read fresh each time clipboard mode starts.
+    Process {
+        id: clipProc
+        command: ["busctl", "--user", "--json=short", "call", "org.kde.klipper", "/klipper",
+                  "org.kde.klipper.klipper", "getClipboardHistoryMenu"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.clips = JSON.parse(this.text).data[0]; root.clipNote = ""; }
+                catch (e) { root.clips = []; root.clipNote = "Klipper isn't running"; }
+                if (root.shown && root.mode === "clip") root.refresh();
+            }
+        }
+    }
+    onModeChanged: if (mode === "clip") clipProc.running = true
+    // Loaded once, on first use (~100 KB of JSON).
+    Process {
+        id: emojiProc
+        command: [root.bin + "/launcher-emoji"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.emojis = JSON.parse(this.text); } catch (e) {}
+                if (root.shown && root.mode === "emoji") root.refresh();
+            }
+        }
+    }
+    Process {
+        running: true
+        command: [root.bin + "/lights", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: root.lightNames = this.text.split("\n").filter(l => l).map(l => l.split("\t"))
+        }
+    }
+    Process {
+        running: true
+        command: ["sh", "-c", 'test -x "$1" && test -f "$2" && echo tv; test -d "$3" && echo nas',
+                  "sh", root.tvPy, root.tvScript, root.nasPath]
+        stdout: StdioCollector {
+            onStreamFinished: { root.haveTv = /\btv\b/.test(this.text); root.haveNas = /\bnas\b/.test(this.text); }
+        }
+    }
+
+    function homeItems(q) {
+        const out = [];
+        if (haveTv) {
+            const tv = a => [tvPy, "-I", tvScript, a];
+            out.push({ title: "TV Off", sub: "Home · turn the TV off", glyph: "\u{F083B}",
+                       words: "tv television screen off", cmd: tv("off") });
+            out.push({ title: "TV On", sub: "Home · wake the TV", glyph: "\u{F0502}",
+                       words: "tv television screen on", cmd: tv("on") });
+        }
+        if (haveNas)
+            out.push({ title: "NAS", sub: "Home · open " + nasPath, glyph: "\u{F08F3}",
+                       words: "nas network storage files share", cmd: ["kde-open", nasPath] });
+        // Colors and profiles only once you're clearly asking for lights, so
+        // typing "red" or "white" doesn't fill the list with lighting rows.
+        const asking = /^(lig|rgb)/.test(q);
+        const lights = (name, sub, glyph, swatch, bonus) => ({
+            title: "Lights: " + name.charAt(0).toUpperCase() + name.slice(1), sub: "Home · " + sub,
+            glyph: glyph, swatch: swatch, words: "lights rgb", bonus: bonus || 0,
+            phrases: ["lights " + name, "light " + name, "rgb " + name],
+            cmd: [bin + "/lights", name], noRipple: true });
+        for (const [name, kind] of lightNames) {
+            if (kind === "on") out.push(lights("on", "your usual lighting", "\u{F06E9}", "", 2));
+            else if (kind === "off") out.push(lights("off", "all dark", "\u{F0E50}", "", 1));
+            else if (asking && kind === "profile") out.push(lights(name, "OpenRGB profile", "\u{F0E0C}", ""));
+            else if (asking) out.push(lights(name, kind, "●", kind));
+        }
+        const hex = /^(?:lights?|rgb)\s+(#?[0-9a-f]{6})$/i.exec(q);
+        if (hex && lightNames.length) {
+            const h = "#" + hex[1].replace("#", "").toLowerCase();
+            out.push(Object.assign(lights(h, "custom color", "●", h), { phrases: [q], bonus: 30 }));
+        }
+        return out;
+    }
+
+    function clipResults() {
+        const q = arg.toLowerCase();
+        const out = [];
+        for (let i = 0; i < clips.length && out.length < maxRows; i++) {
+            const t = clips[i];
+            if (!t || !t.trim()) continue;
+            if (q && !t.toLowerCase().includes(q) && score(q, t.slice(0, 300)) < 55) continue;
+            const lines = t.split("\n").length;
+            const meta = (lines > 1 ? lines + " lines · " : "") + t.length.toLocaleString() + " chars"
+                         + (i === 0 ? " · current" : "");
+            out.push({ title: t.replace(/\s+/g, " ").trim().slice(0, 200), sub: meta,
+                       glyph: "\u{F0A38}", paste: ["--klipper", String(i)], pasteHint: true });
+        }
+        if (!out.length)
+            out.push({ title: clipProc.running ? "Reading the clipboard…"
+                              : clipNote || (clips.length ? "Nothing like that in the clipboard" : "Clipboard is empty"),
+                       sub: "Clipboard", glyph: "\u{F014C}" });
+        return out;
+    }
+
+    function emojiResults() {
+        if (!emojis.length) {
+            if (!emojiProc.running) emojiProc.running = true;
+            return [{ title: "Finding the emoji…", sub: "Emoji", glyph: "\u{F01F5}" }];
+        }
+        const q = arg.toLowerCase();
+        const out = [];
+        for (let i = 0; i < emojis.length; i++) {
+            const [e, name, kw] = emojis[i];
+            const h = history["emoji:" + e];
+            const used = h ? 20 + Math.min(10, h.n) : 0;
+            let s;
+            if (!q) s = used ? used : (i < 40 ? 1 - i / 100 : 0);  // recent first, then the classics
+            else s = Math.max(score(q, name), 0.7 * Math.max(0, ...kw.split(" ").map(k => score(q, k))));
+            if (s <= 0) continue;
+            out.push({ title: name, sub: kw.split(" ").slice(0, 6).join(", "), emoji: e, match: s, rank: s + (q ? used / 2 : 0) + (1 - i / emojis.length),
+                       paste: ["--text", e], pasteHint: true });
+        }
+        if (q && out.some(r => r.match >= 55)) for (let i = out.length - 1; i >= 0; i--) if (out[i].match < 40) out.splice(i, 1);
+        out.sort((a, b) => b.rank - a.rank);
+        if (!out.length) return [{ title: "No emoji for that", sub: "Emoji", glyph: "\u{F01F2}" }];
+        return out.slice(0, maxRows);
+    }
+
     // ---- search -------------------------------------------------------------
     readonly property var systemItems: [
         { title: "Lock Screen", sub: "System", glyph: "\u{F033E}", words: "lock screen",
@@ -339,7 +483,12 @@ ShellRoot {
         { title: "Shut Down", sub: "System", glyph: "\u{F0425}", words: "shut down shutdown power off poweroff",
           cmd: ["qdbus6", "org.kde.LogoutPrompt", "/LogoutPrompt", "promptShutDown"] },
         { title: "Log Out", sub: "System", glyph: "\u{F0343}", words: "log out logout sign out",
-          cmd: ["qdbus6", "org.kde.LogoutPrompt", "/LogoutPrompt", "promptLogout"] }
+          cmd: ["qdbus6", "org.kde.LogoutPrompt", "/LogoutPrompt", "promptLogout"] },
+        // these switch the launcher into a mode instead of running anything
+        { title: "Clipboard History", sub: "Launcher · or type  v ", glyph: "\u{F0A38}",
+          words: "clipboard history paste klipper", setQuery: "v " },
+        { title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
+          words: "emoji emoticon smiley", setQuery: ":" }
     ]
 
     // 0 = no match; higher is better
@@ -382,7 +531,9 @@ ShellRoot {
 
     readonly property string mode: query.startsWith("?") ? "claude"
                                    : query.startsWith("=") ? "calc"
-                                   : query.startsWith(">") ? "run" : "apps"
+                                   : query.startsWith(">") ? "run"
+                                   : query.startsWith(":") ? "emoji"
+                                   : query.startsWith("v ") ? "clip" : "apps"
     readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
 
     function isArithmetic(s) {
@@ -420,6 +571,8 @@ ShellRoot {
             return;
         }
         if (mode === "calc") { results = [calcItem()]; return; }
+        if (mode === "clip") { results = clipResults(); return; }
+        if (mode === "emoji") { results = emojiResults(); return; }
 
         const q = arg.toLowerCase();
         const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
@@ -434,9 +587,10 @@ ShellRoot {
             out.push({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
                        entry: e, match: s, rank: s + frecency(e.id) });
         }
-        if (q) for (const it of systemItems) {
-            const s = Math.max(score(q, it.title), ...it.words.split(" ").map(w => 0.9 * score(q, w)));
-            if (s > 0) out.push(Object.assign({ match: s, rank: s }, it));
+        if (q) for (const it of systemItems.concat(homeItems(q))) {
+            const s = Math.max(score(q, it.title), ...it.words.split(" ").map(w => 0.9 * score(q, w)),
+                               ...(it.phrases || []).map(f => score(q, f)));
+            if (s > 0) out.push(Object.assign({ match: s, rank: s + (it.bonus || 0) }, it));
         }
         // Once something matches a word start or better, drop the loose
         // (substring / scattered-letter) matches; frecency can't lift them back.
@@ -483,9 +637,25 @@ ShellRoot {
     }
 
     // ---- run ----------------------------------------------------------------
-    function activate(i) {
+    // copyOnly (Shift+Enter): clipboard and emoji rows copy without pasting
+    function activate(i, copyOnly) {
         const it = results[i];
         if (!it || closeLater.running) { if (!it) card.nope(); return; }
+        if (it.setQuery) {
+            input.text = it.setQuery; query = it.setQuery; input.cursorPosition = it.setQuery.length;
+            return;
+        }
+        if (it.paste) {
+            Quickshell.execDetached([bin + "/launcher-paste"].concat(copyOnly ? ["--copy"] : [], it.paste));
+            if (it.emoji) {
+                const h = Object.assign({}, history), k = "emoji:" + it.emoji;
+                h[k] = { n: ((h[k] || {}).n || 0) + 1, t: Date.now() };
+                history = h;
+                historyFile.setText(JSON.stringify(h));
+            }
+            launchOut(copyOnly, true, it.emoji);
+            return;
+        }
         if (it.calc) {
             if (!calcOut) { card.nope(); return; }
             Quickshell.execDetached(["wl-copy", "--", calcOut]);
@@ -503,7 +673,7 @@ ShellRoot {
             card.nope();
             return;
         }
-        launchOut(it.calc);
+        launchOut(it.calc, !it.noRipple);
     }
 
     // ---- UI -----------------------------------------------------------------
@@ -556,10 +726,10 @@ ShellRoot {
                 NumberAnimation { target: card; property: "shake"; to: 3;  duration: 60; easing.type: Easing.InOutQuad }
                 NumberAnimation { target: card; property: "shake"; to: 0;  duration: 60; easing.type: Easing.OutQuad }
             }
-            function celebrate() {
+            function celebrate(emoji) {
                 if (!root.motion || !list.currentItem) return;
                 const p = list.currentItem.mapToItem(card, 33, 28);
-                sparks.fire(p.x, p.y, root.cMode);
+                sparks.fire(p.x, p.y, root.cMode, emoji);
             }
 
             // Opens with a small springy drop (OutBack), closes quickly with no bounce.
@@ -624,16 +794,21 @@ ShellRoot {
                             anchors.verticalCenter: parent.verticalCenter
                             x: 14
                             // Claude mode draws its own robot (below) so it can blink and glance
+                            // Emoji mode holds up the emoji you're on, and hops to each new one
+                            readonly property string pick: root.mode === "emoji" && root.results[root.sel]
+                                                           ? root.results[root.sel].emoji || "" : ""
                             text: root.mode === "claude" ? "" : root.mode === "calc" ? "\u{F00EC}"
-                                  : root.mode === "run" ? "\u{F018D}" : "\u{F0349}"
+                                  : root.mode === "run" ? "\u{F018D}" : root.mode === "clip" ? "\u{F0A38}"
+                                  : root.mode === "emoji" ? (pick || "\u{F01F5}") : "\u{F0349}"
                             width: 26
                             height: 26
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             color: root.cTint
-                            font.family: root.glyphFont
-                            font.pixelSize: 24
+                            font.family: pick ? root.emojiFont : root.glyphFont
+                            font.pixelSize: pick ? 26 : 24
                             anchors.verticalCenterOffset: bob
+                            onPickChanged: if (pick && root.shown && root.motion && !spin.running) hop.restart()
 
                             property real bob: 0
 
@@ -793,7 +968,7 @@ ShellRoot {
                                 const ctrl = ev.modifiers & Qt.ControlModifier;
                                 if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.hide(); }
                                 else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
-                                else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel); }
+                                else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
                                 else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
                                     if (n) root.sel = (root.sel + 1) % n;
                                 } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab || (ctrl && (ev.key === Qt.Key_K || ev.key === Qt.Key_P))) {
@@ -823,7 +998,7 @@ ShellRoot {
                                 text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
                                       : root.copied ? "Copied \u2713"
                                       : root.voiceNote ? root.voiceNote
-                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run" })[root.mode] || ""
+                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji" })[root.mode] || ""
                                 color: chip.voice ? root.cRec : root.cTint
                                 font.family: root.uiFont
                                 font.pixelSize: 14
@@ -961,6 +1136,13 @@ ShellRoot {
                                     enabled: root.motion
                                     NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.4 }
                                 }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: !!row.modelData.emoji
+                                    text: row.modelData.emoji || ""
+                                    font.family: root.emojiFont
+                                    font.pixelSize: 26
+                                }
                                 IconImage {
                                     anchors.fill: parent
                                     visible: !!row.modelData.icon
@@ -972,9 +1154,9 @@ ShellRoot {
                                 }
                                 Text {
                                     anchors.centerIn: parent
-                                    visible: !row.modelData.icon
+                                    visible: !row.modelData.icon && !row.modelData.emoji
                                     text: row.modelData.glyph || ""
-                                    color: row.modelData.accent ? root.cTint : root.cFg
+                                    color: row.modelData.swatch || (row.modelData.accent ? root.cTint : root.cFg)
                                     font.family: root.glyphFont
                                     font.pixelSize: 24
                                 }
@@ -996,7 +1178,8 @@ ShellRoot {
                                 Text {
                                     width: parent.width
                                     visible: !!row.modelData.sub
-                                    text: row.modelData.sub || ""
+                                    text: (row.modelData.sub || "")
+                                          + (row.current && row.modelData.pasteHint ? "  ·  Enter pastes, Shift+Enter copies" : "")
                                     color: root.cMuted
                                     font.family: root.uiFont
                                     font.pixelSize: 13
@@ -1015,9 +1198,10 @@ ShellRoot {
                 property real t: 1
                 property var bits: []
                 property color col: "white"
-                function fire(px, py, c) {
-                    sparks.x = px; sparks.y = py; sparks.col = c;
-                    const b = [], n = 22;
+                property string emoji: ""
+                function fire(px, py, c, emoji) {
+                    sparks.x = px; sparks.y = py; sparks.col = c; sparks.emoji = emoji || "";
+                    const b = [], n = sparks.emoji ? 14 : 22;
                     for (let i = 0; i < n; i++)
                         b.push({ a: (i / n) * 2 * Math.PI + Math.random() * 0.5, r: 55 + Math.random() * 85,
                                  star: Math.random() < 0.6, s: 0.7 + Math.random() * 0.8, spin: Math.random() < 0.5 ? -1 : 1,
@@ -1031,10 +1215,11 @@ ShellRoot {
                     Text {
                         required property var modelData
                         readonly property real t: sparks.t
-                        text: modelData.star ? "\u2726" : "\u25CF"
+                        // an emoji pick throws a handful of that emoji instead of stars
+                        text: sparks.emoji || (modelData.star ? "\u2726" : "\u25CF")
                         color: modelData.light ? Qt.lighter(sparks.col, 1.5) : sparks.col
-                        font.family: "DejaVu Sans"
-                        font.pixelSize: (modelData.star ? 22 : 9) * modelData.s
+                        font.family: sparks.emoji ? root.emojiFont : "DejaVu Sans"
+                        font.pixelSize: (sparks.emoji ? 20 : modelData.star ? 22 : 9) * modelData.s
                         x: Math.cos(modelData.a) * modelData.r * t - width / 2
                         y: Math.sin(modelData.a) * modelData.r * t + 18 * t * t - height / 2
                         opacity: t < 1 ? Math.min(1, (1 - t) * 2.5) : 0

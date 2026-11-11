@@ -69,9 +69,18 @@ This endpoint is undocumented and may change.
 | `? why is my fan loud` | opens Claude Code with that prompt |
 | `> htop` | runs a command in kitty |
 | `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
+| `v ` or `v text` | clipboard history from Klipper, newest first; `Enter` pastes, `Shift+Enter` copies |
+| `:` or `: party` | emoji by name or keyword (Plasma's emoji list); the ones you use float to the top |
+| `tv off`, `tv on` | the TV, when [lgtv-sleep](https://github.com/mturbanek/lgtv-sleep) is installed |
+| `lights purple`, `lights off`, `lights on` | case and keyboard lighting (needs the RGB add-on); also `lights #ff8800` and OpenRGB profile names |
+| `nas` | opens `/mnt/nas` |
 | `Alt+Z` or the mic | speak instead of typing (with the dictation add-on) |
 
 `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select; `Enter` runs.
+
+**Pasting:** clipboard and emoji rows go on both the clipboard and the primary selection, then `launcher-paste` sends `Shift+Insert` through ydotool once focus is back in your window. `Shift+Insert` pastes the clipboard in Qt, GTK, Firefox and Chromium apps and the primary selection in terminals, so the same key works everywhere. It needs `ydotool` (the dictation add-on sets it up); without it, use `Shift+Enter` and paste yourself.
+
+**Lights:** `lights` (also usable from a terminal: `lights list`) sets every OpenRGB device to one color through the SDK server, for this session only. `lights on` loads OpenRGB's startup profile, and waking from sleep does the same.
 
 **Voice:** press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. What you said lands in the search box; nothing runs until you press `Enter`. `Esc` cancels the recording. Phrases are mapped to the prefixes: "ask Claude …" or "hey Claude …" becomes `? …`; "what's 12 times 3", "convert 100 dollars in euros", or anything starting with a number becomes `= …` with spoken operators turned into symbols; "open Steam" becomes `Steam`. Type `?`, `=` or `>` first to put what you say straight into that mode. `agent-launcher voice` opens the launcher already listening; bind it in System Settings → Shortcuts if you want a key for that. It uses the same Voxtype daemon as `Meta+Z`, so the orb and HUD show while you speak.
 
@@ -235,7 +244,7 @@ rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watc
    ~/.local/share/applications/{claude-agent,claude-focus,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
    ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service} \
    ~/.agents/skills/{diagnose-crash,review-update,cachyos-system}
-rm ~/.local/bin/{rgb-cues,rgb-cue,claude-turn-cue} ~/.config/systemd/user/rgb-cues.service ~/.local/share/agent-kit/python/openrgb_sdk.py   # lighting cues; remove its two hooks from ~/.claude/settings.json
+rm ~/.local/bin/{rgb-cues,rgb-cue,claude-turn-cue,lights} ~/.config/systemd/user/rgb-cues.service ~/.local/share/agent-kit/python/openrgb_sdk.py   # lighting cues; remove its two hooks from ~/.claude/settings.json
 rm -r ~/.claude/skills/{diagnose-crash,review-update} ~/.local/state/agent-kit ~/.cache/agent-kit
 ```
 

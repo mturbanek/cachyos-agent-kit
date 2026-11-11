@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Print Plasma's emoji list as JSON for the launcher: [[emoji, name, keywords], ...].
+
+Reads the same dictionary as Plasma's emoji picker (/usr/share/plasma/emoji/
+<lang>.dict: zlib, then a uint32 count and length-prefixed UTF-8 strings).
+Skin-tone variants are left out to keep the list short.
+"""
+import json
+import locale
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+DIR = Path("/usr/share/plasma/emoji")
+
+
+def dict_path():
+    lang = (locale.getlocale()[0] or "en").split(".")[0]
+    for name in (lang, lang.split("_")[0], "en"):
+        p = DIR / f"{name}.dict"
+        if p.exists():
+            return p
+    sys.exit("launcher-emoji: no Plasma emoji dictionary in " + str(DIR))
+
+
+def main():
+    data = zlib.decompress(dict_path().read_bytes()[4:])
+    pos = 0
+
+    def u32():
+        nonlocal pos
+        v = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        return v
+
+    def text():
+        nonlocal pos
+        n = u32()
+        v = data[pos:pos + n].decode()
+        pos += n
+        return v
+
+    out = []
+    for _ in range(u32()):
+        emoji, name = text(), text()
+        u32()  # category
+        keywords = [text() for _ in range(u32())]
+        if any(0x1F3FB <= ord(c) <= 0x1F3FF for c in emoji):
+            continue
+        out.append([emoji, name, " ".join(k for k in keywords if k.lower() not in name.lower())])
+    json.dump(out, sys.stdout, ensure_ascii=False, separators=(",", ":"))
+
+
+main()

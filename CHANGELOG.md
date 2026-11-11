@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.15.0 — 2026-11-11
+- Launcher clipboard mode (`v `): Klipper's history, searchable; `Enter`
+  pastes into the window you came from, `Shift+Enter` only copies. New
+  `launcher-paste` puts the text on the clipboard and primary selection and
+  sends `Shift+Insert` through ydotool, so it pastes in GUI apps and
+  terminals alike.
+- Emoji mode (`:`): Plasma's emoji dictionary (via new `launcher-emoji`, no
+  download), searched by name and keyword, most used first. The search icon
+  becomes the emoji you're on and hops to each new one, and picking one
+  throws a burst of that emoji instead of sparkles.
+- Home controls in the app search: `tv on`/`tv off` (lgtv-sleep), `lights
+  on|off|<color>|#hex|<profile>` with color swatches, `nas`. Lighting rows
+  skip the keyboard ripple so rgb-cues can't restore over the new color.
+- New `lights` command (RGB add-on): one color on every OpenRGB device, or a
+  profile, through the SDK server.
+- "Clipboard History" and "Emoji" are searchable and switch into their modes.
+
 ## 1.14.0 — 2026-11-11
 - Launcher look: opens with a small springy drop and closes with a swoosh
   up when something runs. Each mode tints the card (Plasma accent for

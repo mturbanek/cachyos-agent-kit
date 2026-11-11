@@ -59,7 +59,7 @@ if [ "${changed:-0}" = 1 ] || ! pgrep -af '^/usr/bin/openrgb.*--server' >/dev/nu
 fi
 
 step "rgb-cues service"
-install -m755 bin/rgb-cues bin/rgb-cue bin/claude-turn-cue "$BIN/"
+install -m755 bin/rgb-cues bin/rgb-cue bin/claude-turn-cue bin/lights "$BIN/"
 install -Dm644 bin/openrgb_sdk.py "$HOME/.local/share/agent-kit/python/openrgb_sdk.py"
 install -Dm644 systemd/rgb-cues.service "$HOME/.config/systemd/user/rgb-cues.service"
 systemctl --user daemon-reload
