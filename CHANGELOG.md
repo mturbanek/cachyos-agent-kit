@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.13.0 — 2026-11-11
+- `kde-tiling` (opt-in; the installer only copies it): Omarchy-style
+  tiling on Plasma with Polonium, 5 desktops, gaps, dimmed inactive
+  windows, and the keys in the README. `restore` puts back every key and
+  setting it touched; `status` lists them.
+- The Polonium download is checked against the release's SHA-256.
+- The restore record is saved before and after each step, so a run that
+  fails halfway can still be undone.
+- Launchers (kitty, Firefox, Dolphin) whose .desktop isn't installed are
+  skipped instead of binding a dead key.
+- Gaps were never applied: KWin's `loadScript` is overloaded and
+  python-dbus picked the one-argument form. The signature is now explicit.
+- Meta+Shift+Tab was left bound to both "previous desktop" and KWin's
+  "Walk Through Windows (Reverse)": the key was looked up as Qt's Backtab,
+  but kglobalaccel stores it as Shift+Tab.
+
 ## 1.12.0 — 2026-11-11
 - Launcher voice input: `Alt+Z` or the mic button records through the
   dictation add-on's Voxtype daemon and puts the transcript in the search

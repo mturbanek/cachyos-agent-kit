@@ -23,7 +23,7 @@ mkdir -p "$BIN" "$SKILLS" "$HOME/.agents/skills" \
 
 install -m755 bin/agent-launch bin/agent-ask bin/crash-watch bin/crash-mute bin/firefox-crash-info \
     bin/agent-shortcut bin/claude-usage bin/update-check bin/update-watch bin/ocr-region \
-    bin/agent-focus bin/remind "$BIN/"
+    bin/agent-focus bin/remind bin/kde-tiling "$BIN/"
 for d in claude-agent claude-focus claude-ask ocr-region; do
     sed "s|@BIN@|$BIN|" applications/$d.desktop >"$HOME/.local/share/applications/$d.desktop"
 done

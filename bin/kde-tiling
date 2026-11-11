@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Omarchy-style tiling and keybinds on KDE Plasma 6 (Polonium + KWin).
+
+usage: kde-tiling install [--kwinscript PATH]   install Polonium, desktops, keys
+       kde-tiling restore                      put every touched key/setting back
+       kde-tiling status                       show the bound keys
+
+Keys are set live through kglobalaccel (no relogin). Before the first change,
+the previous keys of every action touched, the desktop count and the Polonium
+settings are saved to ~/.local/state/agent-kit/backups/kde-tiling/state.json;
+`restore` replays that file. A second `install` keeps the original backup.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import dbus
+
+POLONIUM_URL = "https://github.com/zeroxoneafour/polonium/releases/download/v1.2.2/polonium.kwinscript"
+# GitHub's published asset digest for that release; a kwinscript runs inside KWin.
+POLONIUM_SHA256 = "2609ae7a85d90bd16144dd1fef6dbab44d5f48c25169da264c15809e7763d7f7"
+DESKTOPS = 5
+GAPS = 10          # px around tiles (KWin root-tile padding, per desktop)
+DIM_INACTIVE = True
+STATE_DIR = Path.home() / ".local/state/agent-kit/backups/kde-tiling"
+STATE = STATE_DIR / "state.json"
+
+# Polonium settings ([Script-polonium] in kwinrc). Borders 0 = no titlebars
+# on tiled or floating windows; DefaultEngine 0 = binary tree (Hyprland dwindle).
+POLONIUM_CONF = {
+    "Borders": "0",
+    "DefaultEngine": "0",
+    "UntileWindowClasses": "steam, faugus-launcher, battle.net.exe, openrgb",
+}
+
+# (component, action, keys). Component "kwin" covers KWin + Polonium actions,
+# a *.desktop id a launcher. Keys are added to an action's existing ones
+# (Desktop 1 keeps Ctrl+F1), except Polonium actions, which get exactly these
+# so its vim defaults go away (its Meta+L would fight Lock Session).
+# Shifted digits are bound as the symbol (Meta+!), which is how KDE records them;
+# that assumes a US-style layout (Shift+2 = @). Launchers whose .desktop file
+# isn't installed are skipped.
+SHIFTED = "!@#$%"
+KEYMAP = (
+    [("kwin", f"Switch to Desktop {n}", [f"Meta+{n}"]) for n in range(1, DESKTOPS + 1)]
+    + [("kwin", f"Window to Desktop {n}", [f"Meta+{SHIFTED[n - 1]}"]) for n in range(1, DESKTOPS + 1)]
+    + [
+        ("kwin", "Switch to Next Desktop", ["Meta+Tab"]),
+        ("kwin", "Switch to Previous Desktop", ["Meta+Shift+Tab"]),
+        ("kwin", "Window Close", ["Meta+W"]),
+        ("kwin", "Window Fullscreen", ["Meta+F"]),
+        ("kwin", "Overview", ["Meta+O"]),
+        ("kwin", "PoloniumActivateLeft", ["Meta+Left"]),
+        ("kwin", "PoloniumActivateRight", ["Meta+Right"]),
+        ("kwin", "PoloniumActivateAbove", ["Meta+Up"]),
+        ("kwin", "PoloniumActivateBelow", ["Meta+Down"]),
+        ("kwin", "PoloniumPlaceLeft", ["Meta+Shift+Left"]),
+        ("kwin", "PoloniumPlaceRight", ["Meta+Shift+Right"]),
+        ("kwin", "PoloniumPlaceAbove", ["Meta+Shift+Up"]),
+        ("kwin", "PoloniumPlaceBelow", ["Meta+Shift+Down"]),
+        ("kwin", "PoloniumResizeLeft", ["Meta+Ctrl+Left"]),
+        ("kwin", "PoloniumResizeRight", ["Meta+Ctrl+Right"]),
+        ("kwin", "PoloniumResizeUp", ["Meta+Ctrl+Up"]),
+        ("kwin", "PoloniumResizeDown", ["Meta+Ctrl+Down"]),
+        ("kwin", "PoloniumToggleActiveTiling", ["Meta+T", "Meta+Shift+Space"]),
+        ("kwin", "PoloniumToggleSettingsMenu", ["Meta+\\"]),
+        ("kwin", "PoloniumCycleEngine", ["Meta+|"]),
+        ("kitty.desktop", "_launch", ["Meta+Return"]),
+        ("firefox.desktop", "_launch", ["Meta+B"]),
+        ("org.kde.dolphin.desktop", "_launch", ["Meta+E"]),
+    ]
+)
+
+MODS = {"meta": 0x10000000, "ctrl": 0x04000000, "alt": 0x08000000, "shift": 0x02000000}
+NAMED = {
+    "left": 0x01000012, "up": 0x01000013, "right": 0x01000014, "down": 0x01000015,
+    "return": 0x01000004, "space": 0x20, "tab": 0x01000001, "escape": 0x01000000,
+    "backspace": 0x01000003, "`": 0x60, "\\": 0x5C, "|": 0x7C,
+    **{f"f{i}": 0x01000030 + i - 1 for i in range(1, 13)},
+}
+SET_PRESENT, NO_AUTOLOADING = 2, 4
+
+
+def code(spec):
+    parts = spec.split("+")
+    if spec.endswith("++"):
+        parts = parts[:-2] + ["+"]
+    *mods, key = parts
+    c = NAMED.get(key.lower()) or ord(key.upper() if len(key) == 1 else key)
+    for m in mods:
+        c |= MODS[m.lower()]
+    # kglobalaccel stores Shift+Tab as Tab with Shift (not Qt's Backtab), so
+    # keep it that way or free() never finds the action that holds it.
+    return c
+
+
+def spec(c):
+    """Key code back to text, for status: 0x10000031 -> Meta+1."""
+    names = {v: k for k, v in NAMED.items()}
+    mods = [m.capitalize() for m, bit in MODS.items() if c & bit]
+    key = c & 0x01FFFFFF
+    key = names.get(key, "").capitalize() or chr(key)
+    return "+".join(mods + [key])
+
+
+def desktop_installed(desktop_id):
+    dirs = [os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    return any((Path(d) / "applications" / desktop_id).exists() for d in dirs if d)
+
+
+def seq(c):
+    return dbus.Struct((dbus.Array([c, 0, 0, 0], signature="i"),))
+
+
+def kga():
+    return dbus.Interface(dbus.SessionBus().get_object("org.kde.kglobalaccel", "/kglobalaccel"),
+                          "org.kde.KGlobalAccel")
+
+
+def action_id(comp, action):
+    return [comp, action, comp, action]
+
+
+def current_keys(k, aid):
+    try:
+        return [int(s[0][0]) for s in k.shortcutKeys(aid)]
+    except dbus.DBusException:
+        return None
+
+
+def set_keys(k, comp, action, codes):
+    aid = action_id(comp, action)
+    keys = dbus.Array([seq(c) for c in codes], signature="(ai)")
+    if comp.endswith(".desktop"):
+        k.doRegister(aid)
+        k.setShortcutKeys(aid, keys, dbus.UInt32(SET_PRESENT | NO_AUTOLOADING))
+    else:
+        k.setForeignShortcutKeys(aid, keys)
+
+
+def free(k, c, owner_comp, owner_action, log):
+    """Take key c away from whoever has it, keeping their other keys."""
+    for o in k.getGlobalShortcutsByKey(c):
+        aid = [str(o[2]), str(o[0]), str(o[3]), str(o[1])]
+        if aid[:2] == [owner_comp, owner_action]:
+            continue
+        keep = [s for s in k.shortcutKeys(aid) if int(s[0][0]) != c]
+        k.setForeignShortcutKeys(aid, dbus.Array(keep, signature="(ai)"))
+        log.append({"comp": aid[0], "action": aid[1], "removed": c})
+        print(f"  freed from {aid[0]}/{aid[1]}")
+
+
+def kwin(path, iface, method, *args, signature=None):
+    obj = dbus.SessionBus().get_object("org.kde.KWin", path)
+    kw = {"signature": signature} if signature else {}
+    return getattr(dbus.Interface(obj, iface), method)(*args, **kw)
+
+
+def kreadconfig(group, key):
+    r = subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", group, "--key", key],
+                       capture_output=True, text=True)
+    return r.stdout.rstrip("\n")
+
+
+def kwrite(group, key, value):
+    cmd = ["kwriteconfig6", "--file", "kwinrc", "--group", group, "--key", key]
+    subprocess.run(cmd + (["--delete"] if value is None else [value]), check=True)
+
+
+def desktop_count():
+    obj = dbus.SessionBus().get_object("org.kde.KWin", "/VirtualDesktopManager")
+    return int(obj.Get("org.kde.KWin.VirtualDesktopManager", "count",
+                       dbus_interface="org.freedesktop.DBus.Properties"))
+
+
+def desktop_ids():
+    obj = dbus.SessionBus().get_object("org.kde.KWin", "/VirtualDesktopManager")
+    ds = obj.Get("org.kde.KWin.VirtualDesktopManager", "desktops",
+                 dbus_interface="org.freedesktop.DBus.Properties")
+    return [str(d[1]) for d in ds]
+
+
+def set_padding(px):
+    """Set KWin's tile padding on every screen x desktop root tile, live.
+    KWin persists it to the [Tiling] groups of kwinrc itself."""
+    js = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kde-tiling-gaps.js"
+    js.write_text(f"""
+for (const s of workspace.screens) for (const d of workspace.desktops) {{
+  let t = null;
+  try {{ t = workspace.rootTile(s, d); }} catch (e) {{}}
+  if (!t) t = workspace.rootTile(s);
+  if (t) t.padding = {int(px)};
+}}""")
+    try:
+        # loadScript is overloaded (s / ss); without a signature python-dbus
+        # picks the one-argument form and the call fails.
+        kwin("/Scripting", "org.kde.kwin.Scripting", "loadScript", str(js), "kde-tiling-gaps", signature="ss")
+        kwin("/Scripting", "org.kde.kwin.Scripting", "start")
+    finally:
+        kwin("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "kde-tiling-gaps")
+        js.unlink(missing_ok=True)
+
+
+def set_dim(on):
+    kwrite("Plugins", "diminactiveEnabled", "true" if on else None)
+    kwin("/Effects", "org.kde.kwin.Effects", "loadEffect" if on else "unloadEffect", "diminactive")
+
+
+def polonium_installed():
+    return (Path.home() / ".local/share/kwin/scripts/polonium/metadata.json").exists()
+
+
+def install(kwinscript=None):
+    k = kga()
+    first = not STATE.exists()
+    state = json.loads(STATE.read_text()) if not first else {
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "keys": {}, "freed": [],
+        "desktops_before": desktop_count(),
+        "created_desktops": [],
+        "polonium_preinstalled": polonium_installed(),
+        "polonium_enabled": kreadconfig("Plugins", "poloniumEnabled"),
+        "polonium_conf": {key: kreadconfig("Script-polonium", key) for key in POLONIUM_CONF},
+    }
+    # added in a later version: record only if this state predates them
+    state.setdefault("padding_before", int(kreadconfig("Tiling", "padding") or 4))
+    state.setdefault("diminactive_enabled", kreadconfig("Plugins", "diminactiveEnabled"))
+    if first:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for f in ("kwinrc", "kglobalshortcutsrc"):
+            shutil.copy2(Path.home() / ".config" / f, STATE_DIR / f"{f}.{stamp}")
+    # Saved before and after every step, so a run that fails halfway can
+    # still be undone with `restore`.
+    save = lambda: STATE.write_text(json.dumps(state, indent=1))
+    save()
+    try:
+        apply(k, state, kwinscript, save)
+    finally:
+        save()
+    print(f"\nsaved restore state: {STATE}")
+
+
+def apply(k, state, kwinscript, save):
+
+    # 1. Polonium
+    if not polonium_installed():
+        path = kwinscript
+        if not path:
+            path = STATE_DIR / "polonium.kwinscript"
+            print(f"downloading {POLONIUM_URL}")
+            urllib.request.urlretrieve(POLONIUM_URL, path)
+            got = hashlib.sha256(path.read_bytes()).hexdigest()
+            if got != POLONIUM_SHA256:
+                path.unlink()
+                sys.exit(f"polonium.kwinscript checksum mismatch: {got}, expected {POLONIUM_SHA256}")
+        subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(path)], check=True)
+    for key, val in POLONIUM_CONF.items():
+        kwrite("Script-polonium", key, val)
+    kwrite("Plugins", "poloniumEnabled", "true")
+    kwin("/KWin", "org.kde.KWin", "reconfigure")
+
+    # 2. Desktops
+    while desktop_count() < DESKTOPS:
+        n = desktop_count()
+        before = set(desktop_ids())
+        kwin("/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "createDesktop",
+             dbus.UInt32(n), str(n + 1))
+        state["created_desktops"] += list(set(desktop_ids()) - before)
+        save()
+    print(f"desktops: {desktop_count()}")
+    set_padding(GAPS)
+    print(f"gaps: {GAPS}px")
+    if DIM_INACTIVE:
+        set_dim(True)
+        print("dim inactive: on")
+
+    # 3. Keys (Polonium registers its actions a moment after it loads)
+    kwin_comp = dbus.SessionBus().get_object("org.kde.kglobalaccel", "/component/kwin")
+    for _ in range(100):
+        if "PoloniumActivateLeft" in kwin_comp.shortcutNames(dbus_interface="org.kde.kglobalaccel.Component"):
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit("Polonium did not register its shortcuts; is it enabled in KWin Scripts?")
+    for comp, action, keys in KEYMAP:
+        if comp.endswith(".desktop") and not desktop_installed(comp):
+            print(f"{comp}: not installed, skipped")
+            continue
+        name = f"{comp}::{action}"
+        if name not in state["keys"]:
+            state["keys"][name] = current_keys(k, action_id(comp, action)) or []
+            save()
+        codes = [code(s) for s in keys]
+        if not action.startswith("Polonium"):
+            have = current_keys(k, action_id(comp, action)) or []
+            codes = [c for c in have if c] + [c for c in codes if c not in have]
+        print(f"{comp}/{action}: {', '.join(keys) or 'none'}")
+        for c in codes:
+            free(k, c, comp, action, state["freed"])
+        set_keys(k, comp, action, codes)
+
+
+def restore():
+    if not STATE.exists():
+        sys.exit(f"no state at {STATE}")
+    state = json.loads(STATE.read_text())
+    k = kga()
+    for name, codes in state["keys"].items():
+        comp, action = name.split("::", 1)
+        try:
+            set_keys(k, comp, action, codes)
+        except dbus.DBusException as e:
+            print(f"  {name}: {e.get_dbus_message()}")
+    for f in reversed(state["freed"]):
+        aid = [f["comp"], f["action"], f["comp"], f["action"]]
+        have = current_keys(k, aid)
+        if have is None:
+            print(f"  {f['comp']}/{f['action']}: gone, not restored")
+        elif f["removed"] not in have:
+            k.setForeignShortcutKeys(aid, dbus.Array([seq(c) for c in have + [f["removed"]]], signature="(ai)"))
+    for d in state["created_desktops"]:
+        try:
+            kwin("/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop", d)
+        except dbus.DBusException:
+            pass
+    set_padding(state.get("padding_before", 4))
+    if "diminactive_enabled" in state:
+        set_dim(state["diminactive_enabled"] == "true")
+    for key, val in state["polonium_conf"].items():
+        kwrite("Script-polonium", key, val or None)
+    kwrite("Plugins", "poloniumEnabled", state["polonium_enabled"] or None)
+    kwin("/KWin", "org.kde.KWin", "reconfigure")
+    if not state["polonium_preinstalled"]:
+        subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--remove", "polonium"])
+    done = STATE.with_name(f"state.restored-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    STATE.rename(done)
+    print(f"restored; state kept as {done}")
+
+
+def status():
+    k = kga()
+    for comp, action, _ in KEYMAP:
+        have = current_keys(k, action_id(comp, action))
+        print(f"{comp}/{action}: " + ("(not registered)" if have is None else ", ".join(spec(c) for c in have) or "none"))
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "install":
+        ks = sys.argv[sys.argv.index("--kwinscript") + 1] if "--kwinscript" in sys.argv else None
+        install(ks)
+    elif cmd == "restore":
+        restore()
+    elif cmd == "status":
+        status()
+    else:
+        sys.exit(__doc__)

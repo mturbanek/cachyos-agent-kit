@@ -13,6 +13,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
+- **Tiling (opt-in):** `kde-tiling install` gives Plasma Omarchy-style tiling and keys with Polonium: `Meta+1…5` desktops, `Meta+arrows` focus, `Meta+Return` terminal, `Meta+W` close. `kde-tiling restore` undoes all of it.
 - **fish abbreviations:** `cx` (claude, auto mode), `cxc` (continue last session), `cxa` (new agent window).
 
 ## Install
@@ -75,6 +76,30 @@ This endpoint is undocumented and may change.
 **Voice:** press `Alt+Z` (or click the mic), speak, and press `Alt+Z` again. What you said lands in the search box; nothing runs until you press `Enter`. `Esc` cancels the recording. Phrases are mapped to the prefixes: "ask Claude …" or "hey Claude …" becomes `? …`; "what's 12 times 3", "convert 100 dollars in euros", or anything starting with a number becomes `= …` with spoken operators turned into symbols; "open Steam" becomes `Steam`. Type `?`, `=` or `>` first to put what you say straight into that mode. `agent-launcher voice` opens the launcher already listening; bind it in System Settings → Shortcuts if you want a key for that. It uses the same Voxtype daemon as `Meta+Z`, so the orb and HUD show while you speak.
 
 It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme when the dictation add-on is installed.
+
+## Tiling (opt-in)
+
+`./install.sh` puts `kde-tiling` in `~/.local/bin` but doesn't run it, because it rebinds a lot of keys. Run `kde-tiling install` to:
+
+- install [Polonium](https://github.com/zeroxoneafour/polonium) 1.2.2 (the download is checked against the release's SHA-256) and turn it on: binary-tree (dwindle) layout, no titlebars, and Steam, Faugus, Battle.net and OpenRGB left floating (edit `POLONIUM_CONF` to change these)
+- make 5 virtual desktops, with 10 px gaps and inactive windows dimmed
+- bind these keys live, with no relogin:
+
+| Keys | Does |
+|---|---|
+| `Meta+1…5` / `Meta+Shift+1…5` | switch to / move window to desktop |
+| `Meta+Tab` / `Meta+Shift+Tab` | next / previous desktop |
+| `Meta+arrows` | focus the tile in that direction |
+| `Meta+Shift+arrows` | move the window |
+| `Meta+Ctrl+arrows` | resize |
+| `Meta+T` or `Meta+Shift+Space` | tile / float the window |
+| `Meta+W`, `Meta+F`, `Meta+O` | close, fullscreen, overview |
+| `Meta+Return`, `Meta+B`, `Meta+E` | kitty, Firefox, Dolphin (skipped if not installed) |
+| `Meta+\` / `Meta+|` | Polonium settings / cycle layout engine |
+
+Keys are added to an action's existing ones (Desktop 1 keeps `Ctrl+F1`); any other action that had a key loses only that key. On a default Plasma 6 that means quick tiling (`Meta+arrows`), task-manager entries (`Meta+1…5`), window walking (`Meta+Tab`, `Meta+Shift+Tab`), Overview (`Meta+W`), window to screen (`Meta+Shift+Left`/`Right`), desktop switching (`Meta+Ctrl+arrows`), Edit Tiles (`Meta+T`) and the power profile (`Meta+B`). Shifted digits assume a US-style layout.
+
+Before changing anything, it saves `kwinrc`, `kglobalshortcutsrc` and every key and setting it touches to `~/.local/state/agent-kit/backups/kde-tiling/`, updating that record as it goes, so `kde-tiling restore` can put everything back even after a failed run. Running `install` again is safe and keeps the original record. `kde-tiling status` lists the keys.
 
 ## Ask Claude
 
