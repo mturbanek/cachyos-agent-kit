@@ -116,6 +116,33 @@ ShellRoot {
         onLoaded: { try { root.history = JSON.parse(text()) || {}; } catch (e) { root.history = {}; } }
     }
 
+    // ---- follow the display ---------------------------------------------------
+    // When the only display disappears (the TV turns off at sleep), Qt puts
+    // windows on a nameless placeholder screen. When the TV comes back
+    // Quickshell keeps the old layer surface, which is no longer on any output,
+    // so Meta+Space shows nothing. On every screens change, wait for the list
+    // to settle, then destroy the surface and create it again on a real screen.
+    function realScreen() {
+        const s = Quickshell.screens;
+        for (let i = 0; i < s.length; i++) if (s[i] && s[i].name) return s[i];
+        return null;
+    }
+    function rehome() {
+        const s = root.realScreen();
+        if (!s) return;                    // still no display: wait for the next change
+        if (root.shown) root.hide();
+        win.visible = false;
+        win.screen = s;
+        win.visible = true;
+        root.rehomes++;
+    }
+    property int rehomes: 0
+    Connections {
+        target: Quickshell
+        function onScreensChanged() { rehomeLater.restart(); }
+    }
+    Timer { id: rehomeLater; interval: 1500; onTriggered: root.rehome() }
+
     // ---- open / close -------------------------------------------------------
     IpcHandler {
         target: "launcher"
@@ -142,6 +169,14 @@ ShellRoot {
                                     answer: { text: root.answer, busy: root.answering, err: root.answerErr },
                                     voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
         }
+        // debugging/tests: which screen the window is on, and how often it was recreated
+        function screens(): string {
+            return JSON.stringify({ screens: Quickshell.screens.map(s => s ? s.name : null),
+                                    win: win.screen ? win.screen.name : null, visible: win.visible,
+                                    rehomes: root.rehomes });
+        }
+        // debugging/tests: recreate the window now, as after a display change
+        function rehome(): void { root.rehome(); }
         // debugging/tests: play the launch sparkles / the "nope" shake without running anything
         function sparkle(): void { card.celebrate(); }
         // debugging/tests: press Enter (shift: Shift+Enter) on the selected row
@@ -895,7 +930,11 @@ ShellRoot {
         // It covers the whole screen (transparent), so that while shown a
         // click anywhere outside the card closes it, without resizing the
         // surface on open.
+        // visible/screen are set by rehome() (see "follow the display" above),
+        // not bound: Quickshell doesn't recreate a layer surface when the
+        // screen comes back, so rehome() does it by hand.
         visible: true
+        screen: root.realScreen()
         color: "transparent"
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore

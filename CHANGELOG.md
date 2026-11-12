@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2 — 2026-11-11
+- Launcher: Meta+Space showed nothing after sleep when the only display
+  (a TV) turned off with it. Qt parks the window on a placeholder screen
+  and Quickshell never moves the layer surface back, so the launcher now
+  recreates its window on a real screen whenever the screen list changes
+  (1.5 s debounce). New debug IPC calls: `screens`, `rehome`.
+
 ## 2.0.1 — 2026-11-11
 - Launcher: the footer's status dot could stay dimmed after Claude
   answered or the mic stopped (its reset used `parent` inside an animation,
