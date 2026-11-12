@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Print installed games as JSON for the launcher.
+
+[{"id": "steam:1086940", "title": "Baldur's Gate 3", "sub": "Steam",
+  "icon": "steam_icon_1086940" | "", "iconFile": "/path.png" | "", "cmd": [...]}, ...]
+
+Steam: every library in steamapps/libraryfolders.vdf, from the
+appmanifest_*.acf files (Proton, runtimes and redistributables left out),
+started with steam://rungameid. Faugus: its games.json (hidden ones left
+out), started with `faugus-launcher --game <id>`, the same as its shortcuts.
+"""
+import glob
+import json
+import os
+import re
+import sys
+
+HOME = os.path.expanduser("~")
+STEAM_ROOTS = [os.path.join(HOME, ".local/share/Steam"), os.path.join(HOME, ".steam/steam")]
+FAUGUS = os.path.join(HOME, ".local/share/faugus-launcher/games.json")
+# not games: compatibility tools, runtimes, shared redistributables
+NOT_GAMES = re.compile(r"^(Proton\b|Steam Linux Runtime|Steamworks Common|SteamVR\b)", re.I)
+
+
+def vdf_values(text, key):
+    return re.findall(r'^\s*"%s"\s+"([^"]*)"' % re.escape(key), text, re.M | re.I)
+
+
+def steam_games():
+    libraries = []
+    for root in STEAM_ROOTS:
+        try:
+            with open(os.path.join(root, "steamapps/libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+                libraries += vdf_values(f.read(), "path")
+        except OSError:
+            continue
+        libraries.append(root)
+        break
+    seen, out = set(), []
+    for lib in libraries:
+        for path in glob.glob(os.path.join(lib, "steamapps/appmanifest_*.acf")):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            appid = (vdf_values(text, "appid") or [""])[0]
+            name = (vdf_values(text, "name") or [""])[0]
+            flags = int((vdf_values(text, "StateFlags") or ["0"])[0] or 0)
+            if not appid or not name or appid in seen or NOT_GAMES.match(name) or not flags & 4:
+                continue
+            seen.add(appid)
+            out.append({"id": "steam:" + appid, "title": name, "sub": "Steam",
+                        "icon": "steam_icon_" + appid, "iconFile": "",
+                        "cmd": ["steam", "steam://rungameid/" + appid]})
+    return out
+
+
+def faugus_games():
+    try:
+        with open(FAUGUS, encoding="utf-8") as f:
+            games = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for g in games if isinstance(games, list) else []:
+        gid, title = g.get("gameid"), g.get("title")
+        if not gid or not title or g.get("hidden"):
+            continue
+        icon = g.get("icon") or ""
+        out.append({"id": "faugus:" + gid, "title": title, "sub": "Faugus",
+                    "icon": "", "iconFile": icon if os.path.isfile(icon) else "",
+                    "cmd": ["faugus-launcher", "--game", gid]})
+    return out
+
+
+json.dump(steam_games() + faugus_games(), sys.stdout, ensure_ascii=False)

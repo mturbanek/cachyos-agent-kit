@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Print recent Claude Code sessions as JSON for the launcher, newest first.
+
+[{"id": "<session uuid>", "title": "...", "cwd": "/home/...", "t": <mtime ms>}, ...]
+
+Reads the transcripts in ~/.claude/projects/*/<uuid>.jsonl. The title is the
+session's name (/rename, else Claude's own title), else its first prompt
+(a slash command shows as "/name args"). Sessions whose folder is gone, and
+ones with no prompt at all, are left out. Results are cached by file size
+and mtime in ~/.cache/agent-kit/launcher-sessions.json, so only transcripts
+that changed are read again.
+"""
+import glob
+import json
+import os
+import re
+import sys
+
+HOME = os.path.expanduser("~")
+PROJECTS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), "projects")
+CACHE = os.path.join(HOME, ".cache/agent-kit/launcher-sessions.json")
+LIMIT = 40
+
+
+def prompt_text(content):
+    if isinstance(content, list):
+        content = " ".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    if not isinstance(content, str):
+        return ""
+    s = content.strip()
+    cmd = re.search(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>", s)
+    if cmd:
+        args = re.search(r"<command-args>(.*?)</command-args>", s, re.S)
+        name = cmd.group(1) if cmd.group(1).startswith("/") else "/" + cmd.group(1)
+        return (name + " " + (args.group(1).strip() if args else "")).strip()
+    if s.startswith("<") or s.startswith("Base directory for this skill") or s.startswith("Caveat:"):
+        return ""
+    return s
+
+
+def read_session(path):
+    named = auto = first = cwd = ""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            # cheap checks first: most lines are tool output nobody needs here
+            if line.startswith('{"type":"custom-title"') or line.startswith('{"type":"ai-title"') \
+                    or (not first and '"type":"user"' in line) or (not cwd and '"cwd"' in line):
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                cwd = cwd or d.get("cwd") or ""
+                if d.get("type") == "custom-title":
+                    named = d.get("customTitle") or named
+                elif d.get("type") == "ai-title":
+                    auto = d.get("aiTitle") or auto
+                elif d.get("type") == "user" and not first and not d.get("isMeta") and not d.get("isSidechain"):
+                    m = d.get("message")
+                    first = prompt_text(m.get("content") if isinstance(m, dict) else None)
+    title = named or auto or first
+    return {"title": re.sub(r"\s+", " ", title).strip()[:160], "cwd": cwd}
+
+
+def main():
+    try:
+        with open(CACHE, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    files = []
+    for path in glob.glob(os.path.join(PROJECTS, "*", "*.jsonl")):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        files.append((st.st_mtime, st.st_size, path))
+    files.sort(reverse=True)
+    out, fresh = [], {}
+    for mtime, size, path in files:
+        key = "%d:%d" % (size, int(mtime))
+        hit = cache.get(path)
+        if hit and hit.get("key") == key:
+            info = hit
+        else:
+            try:
+                info = dict(read_session(path), key=key)
+            except OSError:
+                continue
+        fresh[path] = info
+        if info["title"] and info["cwd"] and os.path.isdir(info["cwd"]):
+            out.append({"id": os.path.basename(path)[:-6], "title": info["title"],
+                        "cwd": info["cwd"], "t": int(mtime * 1000)})
+            if len(out) >= LIMIT:
+                break
+    try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        tmp = CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(fresh, f)
+        os.replace(tmp, CACHE)
+    except OSError:
+        pass
+    json.dump(out, sys.stdout, ensure_ascii=False)
+
+
+main()

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.3.0 — 2026-11-12
+- Launcher: `w ` lists open windows (KWin's window runner over D-Bus) and
+  `Enter` switches to one; typing an app's name also shows up to 2 of its
+  open windows below the app.
+- Launcher: `g ` lists installed games from Steam (every library; Proton
+  and runtimes left out) and Faugus (`faugus-launcher --game`); games also
+  rank in the normal app search. New helper `launcher-games`.
+- Launcher: `c ` lists the 40 most recent Claude Code sessions by name or
+  first prompt, with folder and age; `Enter` resumes one in its folder
+  (`agent-launch --resume`). New helper `launcher-sessions`, cached in
+  `~/.cache/agent-kit/launcher-sessions.json`.
+- Launcher: `Left`/`Right` in an empty box step through the modes.
+  "Windows", "Games" and "Claude Code Sessions" rows switch modes too.
+
 ## 2.2.2 — 2026-11-11
 - Usage widget: the weekly meter showed 0% because the usage API now lists
   per-model weekly caps (e.g. Fable) in the same "weekly" group, and the

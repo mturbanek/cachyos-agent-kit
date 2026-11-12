@@ -10,6 +10,9 @@
 //   > cmd       run a command in kitty
 //   v text      clipboard history (Klipper); Enter pastes, Shift+Enter copies
 //   : text      emoji (Plasma's emoji list); Enter pastes, Shift+Enter copies
+//   w text      open windows (KWin's window runner); Enter switches to it
+//   g text      games (Steam, Faugus); games also show up in the app search
+//   c text      recent Claude Code sessions; Enter resumes one in its folder
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
 //   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
@@ -19,7 +22,8 @@
 // right away when the match is clear; anything else lands in the box.
 // Keys: Up/Down (or Ctrl+J/K, Tab) select, Enter runs, Esc closes. A typed
 // prefix switches the mode without staying in the box; Backspace in an
-// empty box goes back to apps.
+// empty box goes back to apps, and Left/Right in an empty box step through
+// the modes.
 // Toggled by:  qs -p ~/.local/share/agent-kit/launcher ipc call launcher toggle
 // Run by agent-launcher.service. Launch counts: ~/.local/state/agent-kit/launcher-history.json
 
@@ -80,7 +84,10 @@ ShellRoot {
                                  : mode === "calc" ? "#3CC6B5"
                                  : mode === "run" ? "#5BC97A"
                                  : mode === "clip" ? "#A78BFA"
-                                 : mode === "emoji" ? "#F5C542" : cAccent
+                                 : mode === "emoji" ? "#F5C542"
+                                 : mode === "windows" ? "#8AA4FF"
+                                 : mode === "games" ? "#F06C9B"
+                                 : mode === "sessions" ? "#C08457" : cAccent
     property color cTint: cMode                 // cMode, cross-faded
     Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
@@ -225,7 +232,9 @@ ShellRoot {
                     : "Evening \u2726  What'll it be?";
         const tips = ["Try  = 3 ft to cm", "Try  ? why is the sky blue", "> htop  runs it in a terminal",
                       "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around",
-                      "v  digs through your clipboard", ": party  finds an emoji"];
+                      "v  digs through your clipboard", ": party  finds an emoji",
+                      "w  jumps to an open window", "g  starts a game", "c  picks up a Claude session",
+                      "\u2190 \u2192  flip through the modes"];
         if (lightNames.length) tips.push("Try  lights purple");
         if (hasVoice) tips.push("Alt+Z, then just say it");
         return Math.random() < 0.5 ? hello : "\u2726  " + tips[Math.floor(Math.random() * tips.length)];
@@ -249,7 +258,14 @@ ShellRoot {
     // the box: it lives in `prefix`, the box holds only what follows, and
     // `query` is the two together, so everything else still sees "? text".
     // Backspace in an empty box drops the prefix (back to apps).
-    readonly property var prefixes: ["?", "=", ">", ":", "v "]
+    readonly property var prefixes: ["?", "=", ">", ":", "v ", "w ", "g ", "c "]
+    // Left/Right in an empty box step through the modes in this order.
+    readonly property var modeCycle: ["", "w ", "g ", "c ", "?", "=", ">", "v ", ":"]
+    function cycleMode(step) {
+        const n = modeCycle.length;
+        const i = Math.max(0, modeCycle.indexOf(prefix));
+        setQuery(modeCycle[(i + step + n) % n]);
+    }
     property string prefix: ""
     function splitPrefix(q) {
         for (const pf of prefixes)
@@ -282,7 +298,10 @@ ShellRoot {
         calc: "Calculate or convert…   3 ft to cm",
         run: "Command to run in kitty…",
         clip: "Search your clipboard…",
-        emoji: "Find an emoji…   party, heart, thumbs"
+        emoji: "Find an emoji…   party, heart, thumbs",
+        windows: "Switch to a window…",
+        games: "Play a game…",
+        sessions: "Resume a Claude Code session…"
     })[mode] || ""
 
     function show(text) {
@@ -292,6 +311,8 @@ ShellRoot {
         copied = false;
         greeting = pickGreeting();
         usage.running = true;
+        winProc.running = true;
+        gamesProc.running = true;
         setQuery(text);
         sel = 0;
         refresh();
@@ -508,7 +529,10 @@ ShellRoot {
             }
         }
     }
-    onModeChanged: if (mode === "clip") clipProc.running = true
+    onModeChanged: {
+        if (mode === "clip") clipProc.running = true;
+        if (mode === "sessions") sessionsProc.running = true;
+    }
     // Loaded once, on first use (~100 KB of JSON).
     Process {
         id: emojiProc
@@ -534,6 +558,114 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: { root.haveTv = /\btv\b/.test(this.text); root.haveNas = /\bnas\b/.test(this.text); }
         }
+    }
+
+    // ---- windows, games, Claude sessions -----------------------------------
+    // Windows come from KWin's own KRunner plugin over D-Bus: the query
+    // "window" lists them all, Run(id, "") raises one. Read on every open.
+    property var wins: []           // [{ id, title, icon, desk }]
+    property bool winsRead: false
+    Process {
+        id: winProc
+        command: ["busctl", "--user", "--json=short", "call", "org.kde.KWin", "/WindowsRunner",
+                  "org.kde.krunner1", "Match", "s", "window"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let w = [];
+                try {
+                    w = JSON.parse(this.text).data[0]
+                        .filter(m => m[1] && m[0].startsWith("0_"))
+                        .map(m => ({ id: m[0], title: m[1], icon: m[2],
+                                     desk: ((m[5].subtext || {}).data || "").replace(/^Activate running window on /, "") }));
+                } catch (e) {}
+                root.wins = w;
+                root.winsRead = true;
+                if (root.shown && root.query) root.refresh();
+            }
+        }
+    }
+    property var games: []          // [{ id, title, sub, icon, iconFile, cmd }] from launcher-games
+    Process {
+        id: gamesProc
+        command: [root.bin + "/launcher-games"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.games = JSON.parse(this.text); } catch (e) {}
+                if (root.shown && root.query) root.refresh();
+            }
+        }
+    }
+    property var sessions: []       // [{ id, title, cwd, t }] from launcher-sessions, newest first
+    property bool sessionsRead: false
+    Process {
+        id: sessionsProc
+        command: [root.bin + "/launcher-sessions"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.sessions = JSON.parse(this.text); } catch (e) { root.sessions = []; }
+                root.sessionsRead = true;
+                if (root.shown && root.mode === "sessions") root.refresh();
+            }
+        }
+    }
+
+    function ago(ms) {
+        const m = Math.round((Date.now() - ms) / 60000);
+        return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago"
+             : m < 2880 ? "yesterday" : Math.round(m / 1440) + " days ago";
+    }
+    function tilde(p) { return p.startsWith(home) ? "~" + p.slice(home.length) : p; }
+
+    function windowItem(w, s) {
+        return { title: w.title, sub: "Window · " + (w.icon || "app") + (w.desk ? " · " + w.desk : ""),
+                 icon: w.icon || "", glyph: "\u{F05AF}", match: s, rank: s, window: w.id };
+    }
+    function gameItem(g, s) {
+        const h = history[g.id];
+        return { title: g.title, sub: "Game · " + g.sub, icon: g.iconFile || g.icon, glyph: "\u{F02B4}",
+                 match: s, rank: s + (h ? Math.min(10, h.n) : 0), cmd: g.cmd, histKey: g.id };
+    }
+    function windowResults() {
+        const q = arg.toLowerCase();
+        const out = [];
+        for (const w of wins) {
+            const s = q ? Math.max(score(q, w.title), 0.9 * score(q, w.icon)) : 1;
+            if (s > 0) out.push(windowItem(w, s));
+        }
+        if (q) out.sort((a, b) => b.rank - a.rank);
+        if (!out.length) out.push({ title: !winsRead ? "Looking for windows…" : wins.length ? "No window like that" : "No open windows",
+                                    sub: "Windows", glyph: "\u{F05AF}" });
+        return out;
+    }
+    function gameResults() {
+        const q = arg.toLowerCase();
+        const out = [];
+        for (const g of games) {
+            const s = q ? score(q, g.title) : 1;
+            if (s > 0) out.push(gameItem(g, s));
+        }
+        out.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
+        if (!out.length) out.push({ title: gamesProc.running ? "Finding your games…" : games.length ? "No game like that" : "No games found",
+                                    sub: "Steam and Faugus", glyph: "\u{F02B4}" });
+        return out;
+    }
+    function sessionResults() {
+        const q = arg.toLowerCase();
+        const out = [];
+        for (const c of sessions) {
+            const s = q ? Math.max(score(q, c.title), 0.7 * score(q, tilde(c.cwd).split("/").pop())) : 1;
+            if (s <= 0) continue;
+            out.push({ title: c.title, sub: tilde(c.cwd) + " · " + ago(c.t), glyph: "\u{F06A9}", accent: true,
+                       match: s, rank: s - (Date.now() - c.t) / 86400000 / 30,
+                       cmd: ["env", "AGENT_WORKDIR=" + c.cwd, bin + "/agent-launch", "--resume", c.id] });
+        }
+        if (q) {
+            if (out.some(r => r.match >= 55)) for (let i = out.length - 1; i >= 0; i--) if (out[i].match < 40) out.splice(i, 1);
+            out.sort((a, b) => b.rank - a.rank);
+        }
+        if (!out.length) out.push({ title: !sessionsRead ? "Reading your sessions…" : sessions.length ? "No session like that" : "No Claude Code sessions yet",
+                                    sub: "Claude Code", glyph: "\u{F06A9}" });
+        return out;
     }
 
     function homeItems(q) {
@@ -630,7 +762,13 @@ ShellRoot {
         { title: "Clipboard History", sub: "Launcher · or type  v ", glyph: "\u{F0A38}",
           words: "clipboard history paste klipper", setQuery: "v " },
         { title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
-          words: "emoji emoticon smiley", setQuery: ":" }
+          words: "emoji emoticon smiley", setQuery: ":" },
+        { title: "Windows", sub: "Launcher · or type  w ", glyph: "\u{F05AF}",
+          words: "windows switch window task switcher", setQuery: "w " },
+        { title: "Games", sub: "Launcher · or type  g ", glyph: "\u{F02B4}",
+          words: "games steam faugus play", setQuery: "g " },
+        { title: "Claude Code Sessions", sub: "Launcher · or type  c ", glyph: "\u{F06A9}",
+          words: "claude sessions resume continue history", setQuery: "c " }
     ]
 
     // 0 = no match; higher is better
@@ -675,7 +813,10 @@ ShellRoot {
                                    : query.startsWith("=") ? "calc"
                                    : query.startsWith(">") ? "run"
                                    : query.startsWith(":") ? "emoji"
-                                   : query.startsWith("v ") ? "clip" : "apps"
+                                   : query.startsWith("v ") ? "clip"
+                                   : query.startsWith("w ") ? "windows"
+                                   : query.startsWith("g ") ? "games"
+                                   : query.startsWith("c ") ? "sessions" : "apps"
     readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
 
     function isArithmetic(s) {
@@ -715,6 +856,9 @@ ShellRoot {
         if (mode === "calc") { results = [calcItem()]; return; }
         if (mode === "clip") { results = clipResults(); return; }
         if (mode === "emoji") { results = emojiResults(); return; }
+        if (mode === "windows") { results = windowResults(); return; }
+        if (mode === "games") { results = gameResults(); return; }
+        if (mode === "sessions") { results = sessionResults(); return; }
 
         const q = arg.toLowerCase();
         const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
@@ -743,6 +887,21 @@ ShellRoot {
             out.push({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
                        entry: e, match: s, rank: s + frecency(e.id) });
         }
+        // Games rank like apps (a Steam shortcut with the same name wins).
+        // Open windows only on a clear match, below the app itself and at
+        // most two, so typing an app's name still opens a new one first.
+        const appNames = new Set(out.map(r => r.title.toLowerCase()));
+        for (const g of games) {
+            const s = score(q, g.title);
+            if (s > 0 && !appNames.has(g.title.toLowerCase())) out.push(gameItem(g, s));
+        }
+        const winRows = [];
+        for (const w of wins) {
+            const s = Math.max(score(q, w.title), 0.9 * score(q, w.icon));
+            if (s >= 55) winRows.push(windowItem(w, 0.9 * s));
+        }
+        winRows.sort((a, b) => b.rank - a.rank);
+        out = out.concat(winRows.slice(0, 2));
         if (q) for (const it of systemItems.concat(homeItems(q))) {
             const s = Math.max(score(q, it.title), ...it.words.split(" ").map(w => 0.9 * score(q, w)),
                                ...(it.phrases || []).map(f => score(q, f)));
@@ -862,10 +1021,13 @@ ShellRoot {
         : mode === "clip" ? "Klipper · " + clips.length + " items"
         : mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
+        : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
+        : mode === "games" ? games.length + (games.length === 1 ? " game" : " games")
+        : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
     readonly property var footerHints: prefix && !arg && !listening && !answering
-                                       ? modeHints.concat([["⌫", "Back"]]) : modeHints
+                                       ? modeHints.concat([["← →", "Modes"], ["⌫", "Back"]]) : modeHints
     readonly property var modeHints: {
         if (listening) return [["Alt+Z", "Stop"], ["Esc", "Cancel"]];
         if (mode === "claude") {
@@ -876,7 +1038,11 @@ ShellRoot {
         if (mode === "clip" || mode === "emoji") return [["↵", "Paste"], ["⇧ ↵", "Copy"]];
         if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
         if (mode === "run") return [["↵", "Run"]];
-        if (!arg) return [["?", "Ask"], ["=", "Calc"], ["v", "Clipboard"], [":", "Emoji"]];
+        if (mode === "windows") return [["↵", "Switch"]];
+        if (mode === "games") return [["↵", "Play"]];
+        if (mode === "sessions") return [["↵", "Resume"]];
+        if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
+        if (!arg) return [["← →", "Modes"], ["?", "Ask"], ["w", "Windows"], ["c", "Sessions"]];
         return [["↵", "Open"], ["Esc", "Close"]];
     }
 
@@ -925,8 +1091,17 @@ ShellRoot {
             h[it.entry.id] = { n: ((h[it.entry.id] || {}).n || 0) + 1, t: Date.now() };
             history = h;
             historyFile.setText(JSON.stringify(h));
+        } else if (it.window) {
+            Quickshell.execDetached(["busctl", "--user", "call", "org.kde.KWin", "/WindowsRunner",
+                                     "org.kde.krunner1", "Run", "ss", it.window, ""]);
         } else if (it.cmd) {
             Quickshell.execDetached(it.cmd);
+            if (it.histKey) {
+                const h = Object.assign({}, history);
+                h[it.histKey] = { n: ((h[it.histKey] || {}).n || 0) + 1, t: Date.now() };
+                history = h;
+                historyFile.setText(JSON.stringify(h));
+            }
         } else {
             card.nope();
             return;
@@ -1281,6 +1456,11 @@ ShellRoot {
                                 if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                 else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
                                 else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
+                                // with the box empty there's no cursor to move: step through the modes
+                                else if ((ev.key === Qt.Key_Left || ev.key === Qt.Key_Right) && !input.text
+                                         && !ev.modifiers && !root.listening && !root.answering) {
+                                    root.cycleMode(ev.key === Qt.Key_Right ? 1 : -1);
+                                }
                                 else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
                                 else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
                                     if (n) root.sel = (root.sel + 1) % n;
@@ -1315,7 +1495,8 @@ ShellRoot {
                                 text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
                                       : root.copied ? "Copied \u2713"
                                       : root.voiceNote ? root.voiceNote
-                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji" })[root.mode] || ""
+                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji",
+                                           windows: "Windows", games: "Games", sessions: "Claude Sessions" })[root.mode] || ""
                                 color: chip.voice ? root.cRec : root.cTint
                                 font.family: root.uiFont
                                 font.pixelSize: 14
@@ -1652,7 +1833,9 @@ ShellRoot {
                                 IconImage {
                                     anchors.fill: parent
                                     visible: !!row.modelData.icon
-                                    source: row.modelData.icon ? Quickshell.iconPath(row.modelData.icon, "application-x-executable") : ""
+                                    source: !row.modelData.icon ? ""
+                                            : row.modelData.icon.startsWith("/") ? "file://" + row.modelData.icon
+                                            : Quickshell.iconPath(row.modelData.icon, "application-x-executable")
                                     // Not asynchronous: theme icons loaded on the pixmap reader
                                     // thread come back as the generic fallback (and log "Cannot
                                     // create children for a parent that is in a different thread").
