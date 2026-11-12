@@ -36,7 +36,13 @@ def save_cache(data):
 
 
 def summarize(raw, oauth):
-    limits = {l["group"]: l for l in raw.get("limits") or [] if l.get("group")}
+    # A group can hold several limits (e.g. "weekly" = the overall weekly cap
+    # plus per-model scoped caps). Keep the unscoped one; fall back to the first.
+    limits = {}
+    for l in raw.get("limits") or []:
+        g = l.get("group")
+        if g and (g not in limits or (limits[g].get("scope") and not l.get("scope"))):
+            limits[g] = l
 
     def window(group, legacy):
         l = limits.get(group)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2 — 2026-11-11
+- Usage widget: the weekly meter showed 0% because the usage API now lists
+  per-model weekly caps (e.g. Fable) in the same "weekly" group, and the
+  last one won. `claude-usage` now prefers the unscoped (overall) limit.
+
 ## 2.2.1 — 2026-11-11
 - Launcher: the pinned most-used apps are compact rows (smaller icon and
   title, no subtitle), with small "MOST USED" / "ALL APPS" captions at the
