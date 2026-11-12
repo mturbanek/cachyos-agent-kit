@@ -3,7 +3,7 @@
 Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
 
 - **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
-- **Launcher:** `Meta+Space` opens a keyboard-first, frosted-glass launcher: apps ranked by match and how often you use them, inline math, `?` for quick Claude answers right in the launcher, `=` for qalc conversions, `>` to run a command, `v` for clipboard history, `:` for emoji, `w` to switch windows, `g` for your Steam and Faugus games, `c` to resume a Claude Code session, home controls, and lock/sleep/restart/shut down/log out.
+- **Launcher:** `Meta+Space` opens a keyboard-first, frosted-glass launcher: apps ranked by match and how often you use them, inline math, `?` for quick Claude answers right in the launcher, `=` for qalc conversions, `>` to run a command, `v` for clipboard history, `:` for emoji, `w` to switch windows, Steam and Faugus games right in the app search, `c` to resume a Claude Code session, home controls, and lock/sleep/restart/shut down/log out.
 - **Ask about anything:** `Meta+Ctrl+`` asks Claude about what's on your clipboard (text or an image); Dolphin's right-click menu gets **Ask Claude about this** for files and folders.
 - **Reminders:** `remind 25 check the oven`, `remind tomorrow at 9 renew the domain`.
 - **Copy text from screen:** `Meta+Shift+T`, drag a box, and its text (OCR) is on your clipboard, with **Ask Claude** one click away.
@@ -73,14 +73,14 @@ This endpoint is undocumented and may change.
 | `v ` or `v text` | clipboard history from Klipper, newest first; `Enter` pastes, `Shift+Enter` copies |
 | `:` or `: party` | emoji by name or keyword (Plasma's emoji list); the ones you use float to the top |
 | `w ` or `w fire` | open windows, by title or app (KWin's window list); `Enter` switches to it. Typing an app's name also lists its open windows (up to 2) below the app |
-| `g ` or `g bald` | installed games: Steam (every library) and Faugus; `Enter` starts it. Games also come up in the normal app search |
+| `bald`, `battle` | installed games, ranked with the apps: Steam (every library; Proton and runtimes left out) and Faugus; `Enter` starts it |
 | `c ` or `c launcher` | your 40 most recent Claude Code sessions, by name or first prompt, newest first; `Enter` resumes it in its folder |
 | `tv off`, `tv on` | the TV, when [lgtv-sleep](https://github.com/mturbanek/lgtv-sleep) is installed |
 | `lights purple`, `lights off`, `lights on` | case and keyboard lighting (needs the RGB add-on); also `lights #ff8800` and OpenRGB profile names |
 | `nas` | opens `/mnt/nas` |
 | `Alt+Z` or the mic | speak instead of typing (with `voice/install.sh`) |
 
-With the box empty it shows your 3 most-used apps, then every other app A–Z; the list scrolls with the mouse wheel or the keys. `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select, `PageUp`/`PageDown` jump a screenful; `Enter` runs. The footer shows what the keys do right now. A prefix (`?`, `=`, `>`, `:`, `v `, `w `, `g `, `c `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps. With the box empty, `Left`/`Right` step through the modes (apps → windows → games → sessions → ask → calc → run → clipboard → emoji, wrapping around); once you've typed something they move the cursor as usual.
+With the box empty it shows your 3 most-used apps, then every other app A–Z; the list scrolls with the mouse wheel or the keys. `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select, `PageUp`/`PageDown` jump a screenful; `Enter` runs. The footer shows what the keys do right now. A prefix (`?`, `=`, `>`, `:`, `v `, `w `, `c `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps. With the box empty, `Left`/`Right` step through the modes (apps → windows → sessions → ask → calc → run → clipboard → emoji, wrapping around); once you've typed something they move the cursor as usual.
 
 **Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1 — 2026-11-12
+- Launcher: dropped the `g ` games mode (and its place in the Left/Right
+  cycle). Games still come up in the normal app search.
+
 ## 2.3.0 — 2026-11-12
 - Launcher: `w ` lists open windows (KWin's window runner over D-Bus) and
   `Enter` switches to one; typing an app's name also shows up to 2 of its

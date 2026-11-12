@@ -11,7 +11,7 @@
 //   v text      clipboard history (Klipper); Enter pastes, Shift+Enter copies
 //   : text      emoji (Plasma's emoji list); Enter pastes, Shift+Enter copies
 //   w text      open windows (KWin's window runner); Enter switches to it
-//   g text      games (Steam, Faugus); games also show up in the app search
+//   (games from Steam and Faugus show up in the app search too)
 //   c text      recent Claude Code sessions; Enter resumes one in its folder
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
 //   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
@@ -86,7 +86,6 @@ ShellRoot {
                                  : mode === "clip" ? "#A78BFA"
                                  : mode === "emoji" ? "#F5C542"
                                  : mode === "windows" ? "#8AA4FF"
-                                 : mode === "games" ? "#F06C9B"
                                  : mode === "sessions" ? "#C08457" : cAccent
     property color cTint: cMode                 // cMode, cross-faded
     Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
@@ -233,7 +232,7 @@ ShellRoot {
         const tips = ["Try  = 3 ft to cm", "Try  ? why is the sky blue", "> htop  runs it in a terminal",
                       "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around",
                       "v  digs through your clipboard", ": party  finds an emoji",
-                      "w  jumps to an open window", "g  starts a game", "c  picks up a Claude session",
+                      "w  jumps to an open window", "c  picks up a Claude session",
                       "\u2190 \u2192  flip through the modes"];
         if (lightNames.length) tips.push("Try  lights purple");
         if (hasVoice) tips.push("Alt+Z, then just say it");
@@ -258,9 +257,9 @@ ShellRoot {
     // the box: it lives in `prefix`, the box holds only what follows, and
     // `query` is the two together, so everything else still sees "? text".
     // Backspace in an empty box drops the prefix (back to apps).
-    readonly property var prefixes: ["?", "=", ">", ":", "v ", "w ", "g ", "c "]
+    readonly property var prefixes: ["?", "=", ">", ":", "v ", "w ", "c "]
     // Left/Right in an empty box step through the modes in this order.
-    readonly property var modeCycle: ["", "w ", "g ", "c ", "?", "=", ">", "v ", ":"]
+    readonly property var modeCycle: ["", "w ", "c ", "?", "=", ">", "v ", ":"]
     function cycleMode(step) {
         const n = modeCycle.length;
         const i = Math.max(0, modeCycle.indexOf(prefix));
@@ -300,7 +299,6 @@ ShellRoot {
         clip: "Search your clipboard…",
         emoji: "Find an emoji…   party, heart, thumbs",
         windows: "Switch to a window…",
-        games: "Play a game…",
         sessions: "Resume a Claude Code session…"
     })[mode] || ""
 
@@ -584,7 +582,7 @@ ShellRoot {
             }
         }
     }
-    property var games: []          // [{ id, title, sub, icon, iconFile, cmd }] from launcher-games
+    property var games: []          // [{ id, title, sub, icon, iconFile, cmd }] from launcher-games; ranked with the apps
     Process {
         id: gamesProc
         command: [root.bin + "/launcher-games"]
@@ -635,18 +633,6 @@ ShellRoot {
         if (q) out.sort((a, b) => b.rank - a.rank);
         if (!out.length) out.push({ title: !winsRead ? "Looking for windows…" : wins.length ? "No window like that" : "No open windows",
                                     sub: "Windows", glyph: "\u{F05AF}" });
-        return out;
-    }
-    function gameResults() {
-        const q = arg.toLowerCase();
-        const out = [];
-        for (const g of games) {
-            const s = q ? score(q, g.title) : 1;
-            if (s > 0) out.push(gameItem(g, s));
-        }
-        out.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
-        if (!out.length) out.push({ title: gamesProc.running ? "Finding your games…" : games.length ? "No game like that" : "No games found",
-                                    sub: "Steam and Faugus", glyph: "\u{F02B4}" });
         return out;
     }
     function sessionResults() {
@@ -765,8 +751,6 @@ ShellRoot {
           words: "emoji emoticon smiley", setQuery: ":" },
         { title: "Windows", sub: "Launcher · or type  w ", glyph: "\u{F05AF}",
           words: "windows switch window task switcher", setQuery: "w " },
-        { title: "Games", sub: "Launcher · or type  g ", glyph: "\u{F02B4}",
-          words: "games steam faugus play", setQuery: "g " },
         { title: "Claude Code Sessions", sub: "Launcher · or type  c ", glyph: "\u{F06A9}",
           words: "claude sessions resume continue history", setQuery: "c " }
     ]
@@ -815,7 +799,6 @@ ShellRoot {
                                    : query.startsWith(":") ? "emoji"
                                    : query.startsWith("v ") ? "clip"
                                    : query.startsWith("w ") ? "windows"
-                                   : query.startsWith("g ") ? "games"
                                    : query.startsWith("c ") ? "sessions" : "apps"
     readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
 
@@ -857,7 +840,6 @@ ShellRoot {
         if (mode === "clip") { results = clipResults(); return; }
         if (mode === "emoji") { results = emojiResults(); return; }
         if (mode === "windows") { results = windowResults(); return; }
-        if (mode === "games") { results = gameResults(); return; }
         if (mode === "sessions") { results = sessionResults(); return; }
 
         const q = arg.toLowerCase();
@@ -1022,7 +1004,6 @@ ShellRoot {
         : mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
         : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
-        : mode === "games" ? games.length + (games.length === 1 ? " game" : " games")
         : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
@@ -1039,7 +1020,6 @@ ShellRoot {
         if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
         if (mode === "run") return [["↵", "Run"]];
         if (mode === "windows") return [["↵", "Switch"]];
-        if (mode === "games") return [["↵", "Play"]];
         if (mode === "sessions") return [["↵", "Resume"]];
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
         if (!arg) return [["← →", "Modes"], ["?", "Ask"], ["w", "Windows"], ["c", "Sessions"]];
@@ -1496,7 +1476,7 @@ ShellRoot {
                                       : root.copied ? "Copied \u2713"
                                       : root.voiceNote ? root.voiceNote
                                       : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji",
-                                           windows: "Windows", games: "Games", sessions: "Claude Sessions" })[root.mode] || ""
+                                           windows: "Windows", sessions: "Claude Sessions" })[root.mode] || ""
                                 color: chip.voice ? root.cRec : root.cTint
                                 font.family: root.uiFont
                                 font.pixelSize: 14
