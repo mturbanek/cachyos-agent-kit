@@ -729,7 +729,8 @@ ShellRoot {
             const pinned = new Set(top.map(r => r.entry.id));
             const az = apps.filter(e => !pinned.has(e.id)).map(item)
                            .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
-            if (top.length && az.length) az[0].divider = true;
+            top.forEach((r, i) => { r.pinned = true; r.sub = ""; if (!i) r.caption = "Most used"; });
+            if (top.length && az.length) { az[0].divider = true; az[0].caption = "All apps"; }
             results = top.concat(az);
             return;
         }
@@ -1582,7 +1583,9 @@ ShellRoot {
                             width: list.width
                             // the calculator answer gets a big row of its own
                             readonly property bool hero: !!row.modelData.calc && !!root.calcOut
-                            height: hero ? 86 : 56
+                            // pinned most-used apps are compact: smaller icon and title, no subtitle
+                            readonly property bool compact: !!row.modelData.pinned
+                            height: hero ? 86 : compact ? 42 : 56
 
                             // rows cascade in: a quick fade and slide, a little later each
                             opacity: root.motion ? 0 : 1
@@ -1614,11 +1617,24 @@ ShellRoot {
                             Rectangle {
                                 visible: !!row.modelData.divider
                                 x: 16; width: parent.width - 32; height: 1
-                                color: root.tint(root.cFg, 0.10)
+                                color: root.tint(root.cFg, 0.16)
+                            }
+                            // "Most used" / "All apps", small and muted at the right of a section's first row
+                            Text {
+                                visible: !!row.modelData.caption
+                                anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
+                                text: (row.modelData.caption || "").toUpperCase()
+                                color: root.cMuted
+                                opacity: 0.75
+                                font.family: root.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 1.2
                             }
                             Item {
                                 id: iconBox
-                                x: 16; width: 34; height: 34
+                                x: row.compact ? 20 : 16
+                                width: row.compact ? 26 : 34; height: width
                                 anchors.verticalCenter: parent.verticalCenter
                                 // the selected icon pops up a little and wiggles; it leaps when launched
                                 scale: row.current ? (root.launched ? 1.45 : 1.14) : 1
@@ -1652,7 +1668,8 @@ ShellRoot {
                                 }
                             }
                             Column {
-                                anchors { left: iconBox.right; leftMargin: 14; right: parent.right; rightMargin: 16
+                                anchors { left: iconBox.right; leftMargin: row.compact ? 18 : 14
+                                          right: parent.right; rightMargin: row.modelData.caption ? 110 : 16
                                           verticalCenter: parent.verticalCenter }
                                 spacing: 1
                                 Text {
@@ -1661,7 +1678,7 @@ ShellRoot {
                                     text: row.modelData.title
                                     color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
                                     font.family: root.uiFont
-                                    font.pixelSize: row.hero ? 36 : 17
+                                    font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17
                                     font.weight: row.current || row.hero ? Font.DemiBold : Font.Normal
                                     font.letterSpacing: row.hero ? -0.6 : 0
                                     transformOrigin: Item.Left

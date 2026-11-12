@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1 — 2026-11-11
+- Launcher: the pinned most-used apps are compact rows (smaller icon and
+  title, no subtitle), with small "MOST USED" / "ALL APPS" captions at the
+  right of each section's first row and a slightly stronger divider.
+
 ## 2.2.0 — 2026-11-11
 - Launcher: your 3 most-used apps (`pinnedTop`) are pinned above the A–Z
   list when the search box is empty, with a divider between them; they are
