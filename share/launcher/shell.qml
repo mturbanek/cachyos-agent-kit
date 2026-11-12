@@ -36,6 +36,7 @@ ShellRoot {
     readonly property string rt: Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000"
     readonly property string home: Quickshell.env("HOME")
     readonly property int maxRows: 8
+    readonly property int pinnedTop: 3   // most-used apps above the A–Z list
 
     property bool shown: false
     property string query: ""
@@ -717,11 +718,19 @@ ShellRoot {
 
         const q = arg.toLowerCase();
         const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
-        // Empty search box: every app, A–Z, in a list that scrolls.
+        // Empty search box: the pinnedTop most-used apps, then every other
+        // app A–Z (a divider above the first), in a list that scrolls.
         if (!q) {
-            results = apps.map(e => ({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
-                                       entry: e, match: 0, rank: 0 }))
-                          .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+            const item = e => ({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
+                                 entry: e, match: 0, rank: frecency(e.id) });
+            const top = apps.map(item).filter(r => r.rank > 0.5)
+                            .sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title))
+                            .slice(0, pinnedTop);
+            const pinned = new Set(top.map(r => r.entry.id));
+            const az = apps.filter(e => !pinned.has(e.id)).map(item)
+                           .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+            if (top.length && az.length) az[0].divider = true;
+            results = top.concat(az);
             return;
         }
         let out = [];
@@ -1600,6 +1609,12 @@ ShellRoot {
                                 hoverEnabled: true
                                 onEntered: root.sel = row.index
                                 onClicked: root.activate(row.index)
+                            }
+                            // divider between the pinned most-used apps and A–Z
+                            Rectangle {
+                                visible: !!row.modelData.divider
+                                x: 16; width: parent.width - 32; height: 1
+                                color: root.tint(root.cFg, 0.10)
                             }
                             Item {
                                 id: iconBox

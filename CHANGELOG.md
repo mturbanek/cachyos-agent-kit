@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0 — 2026-11-11
+- Launcher: your 3 most-used apps (`pinnedTop`) are pinned above the A–Z
+  list when the search box is empty, with a divider between them; they are
+  not repeated in A–Z.
+
 ## 2.1.0 — 2026-11-11
 - Launcher: with the search box empty it now lists every app A–Z instead
   of the 8 most used. The list stays 8 rows tall and scrolls (mouse wheel,
