@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 — 2026-11-11
+- Launcher: with the search box empty it now lists every app A–Z instead
+  of the 8 most used. The list stays 8 rows tall and scrolls (mouse wheel,
+  arrow keys, new `PageUp`/`PageDown`); the selected row is kept in view.
+  Typing still ranks matches by name and usage as before.
+
 ## 2.0.2 — 2026-11-11
 - Launcher: Meta+Space showed nothing after sleep when the only display
   (a TV) turned off with it. Qt parks the window on a placeholder screen

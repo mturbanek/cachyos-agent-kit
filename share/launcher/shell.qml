@@ -717,11 +717,16 @@ ShellRoot {
 
         const q = arg.toLowerCase();
         const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
+        // Empty search box: every app, A–Z, in a list that scrolls.
+        if (!q) {
+            results = apps.map(e => ({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
+                                       entry: e, match: 0, rank: 0 }))
+                          .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+            return;
+        }
         let out = [];
         for (const e of apps) {
-            let s;
-            if (!q) s = frecency(e.id) > 0.5 ? 1 : 0;
-            else s = Math.max(score(q, e.name), 0.8 * score(q, e.genericName),
+            const s = Math.max(score(q, e.name), 0.8 * score(q, e.genericName),
                               0.6 * Math.max(0, ...(e.keywords || []).map(k => score(q, k))),
                               0.5 * score(q, e.id));
             if (s <= 0) continue;
@@ -1271,6 +1276,10 @@ ShellRoot {
                                     if (n) root.sel = (root.sel + 1) % n;
                                 } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab || (ctrl && (ev.key === Qt.Key_K || ev.key === Qt.Key_P))) {
                                     if (n) root.sel = (root.sel - 1 + n) % n;
+                                } else if (ev.key === Qt.Key_PageDown) {
+                                    if (n) root.sel = Math.min(n - 1, root.sel + root.maxRows - 1);
+                                } else if (ev.key === Qt.Key_PageUp) {
+                                    if (n) root.sel = Math.max(0, root.sel - root.maxRows + 1);
                                 } else return;
                                 ev.accepted = true;
                             }
@@ -1510,10 +1519,19 @@ ShellRoot {
                         id: list
                         width: parent.width
                         visible: !root.answerShown
-                        height: visible ? contentHeight : 0
-                        interactive: false
+                        // at most maxRows rows tall; longer lists (all apps A–Z) scroll
+                        height: visible ? Math.min(contentHeight, root.maxRows * 56) : 0
+                        interactive: contentHeight > height
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
                         model: root.results
                         currentIndex: root.sel
+                        // keep the selected row in view when the keys move it
+                        Connections {
+                            target: root
+                            function onSelChanged() { list.positionViewAtIndex(root.sel, ListView.Contain); }
+                            function onResultsChanged() { list.positionViewAtBeginning(); }
+                        }
                         // The highlight is moved by hand so it can overshoot a little.
                         highlightFollowsCurrentItem: false
                         highlight: Rectangle {
@@ -1560,7 +1578,11 @@ ShellRoot {
                             // rows cascade in: a quick fade and slide, a little later each
                             opacity: root.motion ? 0 : 1
                             transform: Translate { id: rowShift; x: root.motion ? 10 : 0 }
-                            Component.onCompleted: if (root.motion) cascade.start()
+                            // only the first screenful cascades; rows scrolled into view just appear
+                            Component.onCompleted: {
+                                if (root.motion && row.index < root.maxRows && list.contentY < 1) cascade.start();
+                                else { row.opacity = 1; rowShift.x = 0; }
+                            }
                             ParallelAnimation {
                                 id: cascade
                                 SequentialAnimation {
