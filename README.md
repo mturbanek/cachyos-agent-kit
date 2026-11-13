@@ -190,13 +190,14 @@ What the installer does:
 - Downloads Voxtype's Vulkan build and checks its GPG signature against the release-signing fingerprint (the same one the AUR package pins) and its SHA-256 before installing it to `~/.local/bin`.
 - Writes `~/.config/voxtype/config.toml` (upgrading its own older versions, with a backup in `~/.local/state/agent-kit/backups/`) and downloads whisper `large-v3-turbo` (~1.6 GB).
 - Enables the `voxtype` user service. Voxtype runs headless: no overlay, no hotkeys, nothing typed. The launcher starts and stops recordings and reads the transcript from a file.
+- Enables `voxtype-watchdog.timer`: once a minute it checks Voxtype's log for an audio-stream error loop and restarts it if it's stuck (at most 3 times in 30 minutes; after that the unit fails so the health check reports it). Voxtype 1.1.1 can get stuck after its output device disappears and comes back, for example an HDMI TV switched off while the PC sleeps: it never reopens the stream, logs the same `POLLERR` error hundreds of thousands of times a second (CPU in voxtype and journald, older journal entries rotated away) and never exits.
 - Upgrading from the old dictation add-on removes its hotkeys (`Meta+Z` family, `Meta+N`), its overlays (Voxtype's orb and the HUD) and their helper scripts.
 
 - **Silence is dropped:** a recording with no speech is discarded instead of letting Whisper invent text.
 - **Word fixes:** add words Whisper keeps getting wrong to `replacements` under `[text]` in the config.
 - **VRAM:** the model stays loaded on the GPU (~1.6 GB) so answers come back right away. To free it between uses, set `on_demand_loading = true` under `[whisper]`; each recording then waits for the model to load.
 
-Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`.
+Status: `voxtype status`. Logs: `journalctl --user -u voxtype -f`. Watchdog restarts: `journalctl --user -u voxtype-watchdog`.
 
 ## Lighting cues (optional)
 
@@ -245,8 +246,9 @@ rm -r ~/.claude/skills/{diagnose-crash,review-update,review-health} ~/.local/sta
 Voice input:
 
 ```sh
-systemctl --user disable --now voxtype
-rm ~/.local/bin/voxtype ~/.config/systemd/user/voxtype.service
+systemctl --user disable --now voxtype voxtype-watchdog.timer
+rm ~/.local/bin/voxtype ~/.local/bin/voxtype-watchdog ~/.config/systemd/user/voxtype.service \
+   ~/.config/systemd/user/voxtype-watchdog.{service,timer}
 rm -r ~/.config/voxtype ~/.local/share/voxtype   # config and model
 ```
 

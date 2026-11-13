@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Voxtype for a stuck audio stream every minute (agent-kit)
+
+[Timer]
+OnStartupSec=2min
+# Monotonic: the clock pauses in sleep, so the first check after a wake comes
+# within a minute of it, which is when the stream breaks.
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

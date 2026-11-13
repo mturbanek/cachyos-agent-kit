@@ -1,0 +1,7 @@
+[Unit]
+Description=Restart Voxtype if it is stuck in an audio-stream error loop (agent-kit)
+After=voxtype.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/voxtype-watchdog

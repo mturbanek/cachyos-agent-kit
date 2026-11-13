@@ -112,10 +112,20 @@ systemctl --user daemon-reload
 systemctl --user enable voxtype.service
 systemctl --user restart voxtype.service
 
+step "Watchdog for a stuck audio stream (user timer)"
+# Voxtype 1.1.1 can get stuck logging POLLERR forever after its output sink
+# disappears and returns (TV off during sleep). Checked every minute; restarts
+# it at most 3 times in 30 min. See voice/voxtype-watchdog.
+install -m755 voice/voxtype-watchdog "$BIN/"
+install -m644 voice/voxtype-watchdog.service voice/voxtype-watchdog.timer "$UNITS/"
+systemctl --user daemon-reload
+systemctl --user enable --now voxtype-watchdog.timer
+
 cat <<'EOF'
 
 Done. Press Meta+Space, then Alt+Z (or click the mic), and say
 "open Firefox", "ask Claude why is the sky blue" or "what's 12 times 3".
 
   Status: voxtype status        Logs: journalctl --user -u voxtype -f
+  Watchdog: journalctl --user -u voxtype-watchdog
 EOF

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.2 — 2026-11-13
+- Voice: new `voxtype-watchdog` (user timer, every minute) restarts Voxtype
+  when it is stuck in an audio-stream error loop. After a wake with the TV
+  having been off, Voxtype 1.1.1 kept its dead output stream and logged
+  `alsa::poll() returned POLLERR` ~780k times a second for hours (about
+  15% CPU in voxtype and 15% in journald, and older journal entries rotated
+  out) without exiting. At most 3 restarts in 30 min, then the unit fails so
+  the health check reports it. Installed by `voice/install.sh`.
+
 ## 2.3.1 — 2026-11-12
 - Launcher: dropped the `g ` games mode (and its place in the Left/Right
   cycle). Games still come up in the normal app search.

@@ -1,0 +1,62 @@
+#!/bin/bash
+# voxtype-watchdog: restart Voxtype when it is stuck in an audio-stream error
+# loop. Voxtype 1.1.1 keeps an output stream open for its feedback tones; if
+# the sink vanishes and returns (an HDMI TV switched off during sleep), the
+# stream can end up returning POLLERR forever. Voxtype then logs the same error
+# hundreds of thousands of times a second (CPU in voxtype and journald, and
+# older journal entries rotated away) instead of reopening the stream, and
+# never exits, so Restart=on-failure doesn't help.
+#
+# Run every minute by voxtype-watchdog.timer. Normally a single journal query
+# that finds nothing.
+#
+# usage: voxtype-watchdog [--dry-run]
+# env:   VOXTYPE_WATCHDOG_THRESHOLD  errors in the window that count as stuck (200)
+#        VOXTYPE_WATCHDOG_WINDOW     seconds of journal to look at (60)
+#        VOXTYPE_WATCHDOG_UNIT       unit to watch (voxtype.service; for testing)
+
+set -eu
+
+unit=${VOXTYPE_WATCHDOG_UNIT:-voxtype.service}
+threshold=${VOXTYPE_WATCHDOG_THRESHOLD:-200}
+window=${VOXTYPE_WATCHDOG_WINDOW:-60}
+dry=0
+[ "${1:-}" = --dry-run ] && dry=1
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/agent-kit
+restarts=$state/voxtype-watchdog-restarts
+max_restarts=3      # within...
+max_period=1800     # ...this many seconds, then give up until it calms down
+
+systemctl --user -q is-active "$unit" || exit 0
+
+now=$(date +%s)
+since=$((now - window))
+# Only count errors from the current run, or a restart would see the old
+# flood and restart again.
+started=$(systemctl --user show "$unit" -p ActiveEnterTimestamp --value)
+if [ -n "$started" ]; then
+    started=$(date -d "$started" +%s 2>/dev/null || echo 0)
+    # +1: the timestamp has whole seconds; skip the restart's own second.
+    (( started + 1 > since )) && since=$((started + 1))
+fi
+
+# journald rate-limits the flood to a few hundred lines a second, which is
+# still far above the threshold; head stops reading once it is reached.
+errors=$(journalctl --user -u "$unit" --since "@$since" -q -o cat \
+    -g 'an error occurred on (input|output) stream' 2>/dev/null \
+    | head -n "$threshold" | wc -l)
+(( errors >= threshold )) || exit 0
+
+mkdir -p "$state"
+recent=$(awk -v t=$((now - max_period)) '$1 > t' "$restarts" 2>/dev/null | wc -l)
+if (( recent >= max_restarts )); then
+    echo "voxtype still stuck (>=$errors stream errors in ${window}s), but already restarted $recent times in $((max_period / 60)) min; leaving it" >&2
+    exit 1
+fi
+
+echo "voxtype stuck in an audio-stream error loop (>=$errors errors since $(date -d "@$since" +%T)); restarting"
+(( dry )) && { echo "(dry run: not restarting)"; exit 0; }
+systemctl --user restart "$unit"
+{ awk -v t=$((now - max_period)) '$1 > t' "$restarts" 2>/dev/null || true; echo "$now"; } > "$restarts.tmp"
+mv "$restarts.tmp" "$restarts"
