@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.1 — 2026-11-15
+- Launcher: fix an invisible, input-eating launcher after a restart. The
+  window could come up hidden (a `systemctl restart` racing Quickshell's own
+  reload of the changed file), and opening then marked it shown with nothing
+  on screen. Opening now puts the window back on a real screen first, and
+  the launcher settles its window onto a screen shortly after starting.
+
 ## 2.10.0 — 2026-11-15
 - Launcher: **file search** — every file and folder under `~` by name, from
   3 letters, in a Files section below the other results (up to 3). The list

@@ -535,6 +535,17 @@ ShellRoot {
     })[mode] || ""
 
     function show(text) {
+        // Self-heal: if the surface came up hidden or screenless (seen once
+        // after a restart raced Quickshell's own config reload), opening
+        // would mark the launcher shown with nothing on screen, and every
+        // Meta+Space after that "opened" an invisible card.
+        if (!win.visible || !win.screen) {
+            const s = realScreen();
+            if (!s) return;
+            win.screen = s;
+            win.visible = true;
+            rehomes++;
+        }
         closeLater.stop();
         clearAnswer();
         powerArmed = "";
@@ -1129,7 +1140,11 @@ ShellRoot {
         target: DesktopEntries.applications
         function onValuesChanged() { if (root.shown) root.refresh(); }
     }
-    Component.onCompleted: { DesktopEntries.applications.values.length; indexProc.running = true; }
+    Component.onCompleted: {
+        DesktopEntries.applications.values.length;
+        indexProc.running = true;
+        rehomeLater.restart();      // and settle the surface onto a real screen once started
+    }
 
     // ---- app actions ----------------------------------------------------------
     // Shift+Enter on an app with actions lists them under it (again hides them).
