@@ -76,7 +76,7 @@ if [ -n "$LAUNCHER" ]; then
     systemctl --user enable agent-launcher.service
     systemctl --user restart agent-launcher.service
 fi
-# ydotool: the launcher's clipboard and emoji rows paste with it (Shift+Insert).
+# ydotool: the launcher's emoji rows paste with it (Shift+Insert).
 # At login the user manager starts a few ms before logind grants the uinput
 # ACL, so ydotoold's first start failed with EACCES; wait for the device.
 if [ -n "$LAUNCHER" ] && command -v ydotoold >/dev/null; then
@@ -113,7 +113,7 @@ else
     command -v sqlite3 >/dev/null ||
         echo "Optional: install sqlite so the launcher ranks apps by how often KDE has launched them."
     command -v ydotoold >/dev/null ||
-        echo "Optional: install ydotool so clipboard and emoji picks paste themselves (else Shift+Enter copies)."
+        echo "Optional: install ydotool so emoji picks paste themselves (else Shift+Enter copies)."
     [ -x "$BIN/voxtype" ] ||
         echo "Optional: voice/install.sh adds voice input to the launcher (Alt+Z; ~1.6 GB model)."
 fi

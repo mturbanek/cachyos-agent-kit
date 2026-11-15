@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.1 — 2026-11-15
+- Launcher: dropped the `v ` clipboard-history mode (and its place in the
+  Left/Right cycle and the app search). `launcher-paste` loses `--klipper`;
+  emoji mode still pastes through it. Ask Claude about the clipboard
+  (Meta+Ctrl+`) is unchanged.
+
 ## 2.5.0 — 2026-11-15
 - Launcher: opens gliding down-left along its lean, leaning harder and
   straightening as it lands; closes back up-right.

@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 """Put text on the clipboard and paste it into the window that had focus.
 
-usage: launcher-paste [--copy] --klipper N     item N of Klipper's history (0 = newest)
-       launcher-paste [--copy] --text TEXT
+usage: launcher-paste [--copy] --text TEXT
 
-Used by the launcher's clipboard (v) and emoji (:) modes. The text goes on
+Used by the launcher's emoji (:) mode. The text goes on
 both the clipboard and the primary selection, then Shift+Insert is sent
 through ydotool once the launcher has handed focus back (about 0.3 s).
 Shift+Insert pastes the clipboard in Qt, GTK, Firefox and Chromium apps and
 the primary selection in terminals (kitty, Konsole), so it works in both.
 --copy only copies.
 """
-import json
 import subprocess
 import sys
 import time
@@ -19,19 +17,12 @@ import time
 KEY_LEFTSHIFT, KEY_INSERT = 42, 110
 
 
-def klipper_item(i):
-    out = subprocess.run(["busctl", "--user", "--json=short", "call", "org.kde.klipper", "/klipper",
-                          "org.kde.klipper.klipper", "getClipboardHistoryItem", "i", str(i)],
-                         capture_output=True, text=True, check=True).stdout
-    return json.loads(out)["data"][0]
-
-
 def main(argv):
     copy_only = "--copy" in argv
     argv = [a for a in argv if a != "--copy"]
-    if len(argv) != 2 or argv[0] not in ("--klipper", "--text"):
+    if len(argv) != 2 or argv[0] != "--text":
         sys.exit(__doc__.strip())
-    text = klipper_item(int(argv[1])) if argv[0] == "--klipper" else argv[1]
+    text = argv[1]
     if not text:
         sys.exit("launcher-paste: nothing to paste")
     for extra in ([], ["--primary"]):

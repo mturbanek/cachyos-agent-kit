@@ -8,7 +8,6 @@
 //               Shift+Enter continues in Claude Code (agent-launch)
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
-//   v text      clipboard history (Klipper); Enter pastes, Shift+Enter copies
 //   : text      emoji (Plasma's emoji list); Enter pastes, Shift+Enter copies
 //   w text      open windows (KWin's window runner); Enter switches to it
 //   (games from Steam and Faugus show up in the app search too)
@@ -84,8 +83,7 @@ ShellRoot {
                                  : mode === "claude" ? "#D97757"
                                  : mode === "calc" ? "#3CC6B5"
                                  : mode === "run" ? "#5BC97A"
-                                 : mode === "clip" ? "#A78BFA"
-                                 : mode === "emoji" ? "#F5C542"
+: mode === "emoji" ? "#F5C542"
                                  : mode === "windows" ? "#8AA4FF"
                                  : mode === "sessions" ? "#C08457" : cAccent
     // ---- shape: the card is a parallelogram leaning like "/" ------------------
@@ -264,7 +262,7 @@ ShellRoot {
                     : "Evening \u2726  What'll it be?";
         const tips = ["Try  = 3 ft to cm", "Try  ? why is the sky blue", "> htop  runs it in a terminal",
                       "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around",
-                      "v  digs through your clipboard", ": party  finds an emoji",
+                      ": party  finds an emoji",
                       "w  jumps to an open window", "c  picks up a Claude session",
                       "\u2190 \u2192  flip through the modes"];
         if (lightNames.length) tips.push("Try  lights purple");
@@ -286,13 +284,13 @@ ShellRoot {
     }
     Timer { id: closeLater; onTriggered: root.hide() }
 
-    // The mode prefix (? = > : or "v ") switches the mode but isn't shown in
+    // The mode prefix (? = > : "w " or "c ") switches the mode but isn't shown in
     // the box: it lives in `prefix`, the box holds only what follows, and
     // `query` is the two together, so everything else still sees "? text".
     // Backspace in an empty box drops the prefix (back to apps).
-    readonly property var prefixes: ["?", "=", ">", ":", "v ", "w ", "c "]
+    readonly property var prefixes: ["?", "=", ">", ":", "w ", "c "]
     // Left/Right in an empty box step through the modes in this order.
-    readonly property var modeCycle: ["", "w ", "c ", "?", "=", ">", "v ", ":"]
+    readonly property var modeCycle: ["", "w ", "c ", "?", "=", ">", ":"]
     // Sliding doors: the card's content is snapshotted, the mode switches
     // underneath, then the snapshot slides out one side while the live new
     // mode slides in from the other, both clipped to the card's outline.
@@ -359,8 +357,7 @@ ShellRoot {
         claude: "Ask anything…   Enter for a quick answer",
         calc: "Calculate or convert…   3 ft to cm",
         run: "Command to run in kitty…",
-        clip: "Search your clipboard…",
-        emoji: "Find an emoji…   party, heart, thumbs",
+emoji: "Find an emoji…   party, heart, thumbs",
         windows: "Switch to a window…",
         sessions: "Resume a Claude Code session…"
     })[mode] || ""
@@ -565,11 +562,9 @@ ShellRoot {
             .trim();
     }
 
-    // ---- clipboard, emoji, home controls ------------------------------------
+    // ---- emoji, home controls -----------------------------------------------
     readonly property string bin: home + "/.local/bin"
-    property var clips: []          // Klipper history, newest first
-    property string clipNote: ""    // shown when the history can't be read
-    property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
+property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
     property var lightNames: []     // [[name, "#hex" | "profile" | "on" | "off"], ...] from `lights list`
     property bool haveTv: false
     property bool haveNas: false
@@ -577,23 +572,7 @@ ShellRoot {
     readonly property string tvScript: home + "/.local/share/lgtv/tvctl.py"
     readonly property string nasPath: "/mnt/nas"
 
-    // Klipper's history, read fresh each time clipboard mode starts.
-    Process {
-        id: clipProc
-        command: ["busctl", "--user", "--json=short", "call", "org.kde.klipper", "/klipper",
-                  "org.kde.klipper.klipper", "getClipboardHistoryMenu"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try { root.clips = JSON.parse(this.text).data[0]; root.clipNote = ""; }
-                catch (e) { root.clips = []; root.clipNote = "Klipper isn't running"; }
-                if (root.shown && root.mode === "clip") root.refresh();
-            }
-        }
-    }
-    onModeChanged: {
-        if (mode === "clip") clipProc.running = true;
-        if (mode === "sessions") sessionsProc.running = true;
-    }
+    onModeChanged: if (mode === "sessions") sessionsProc.running = true
     // Loaded once, on first use (~100 KB of JSON).
     Process {
         id: emojiProc
@@ -751,27 +730,7 @@ ShellRoot {
         return out;
     }
 
-    function clipResults() {
-        const q = arg.toLowerCase();
-        const out = [];
-        for (let i = 0; i < clips.length && out.length < maxRows; i++) {
-            const t = clips[i];
-            if (!t || !t.trim()) continue;
-            if (q && !t.toLowerCase().includes(q) && score(q, t.slice(0, 300)) < 55) continue;
-            const lines = t.split("\n").length;
-            const meta = (lines > 1 ? lines + " lines · " : "") + t.length.toLocaleString() + " chars"
-                         + (i === 0 ? " · current" : "");
-            out.push({ title: t.replace(/\s+/g, " ").trim().slice(0, 200), sub: meta,
-                       glyph: "\u{F0A38}", paste: ["--klipper", String(i)], pasteHint: true });
-        }
-        if (!out.length)
-            out.push({ title: clipProc.running ? "Reading the clipboard…"
-                              : clipNote || (clips.length ? "Nothing like that in the clipboard" : "Clipboard is empty"),
-                       sub: "Clipboard", glyph: "\u{F014C}" });
-        return out;
-    }
-
-    function emojiResults() {
+function emojiResults() {
         if (!emojis.length) {
             if (!emojiProc.running) emojiProc.running = true;
             return [{ title: "Finding the emoji…", sub: "Emoji", glyph: "\u{F01F5}" }];
@@ -808,9 +767,7 @@ ShellRoot {
         { title: "Log Out", sub: "System", glyph: "\u{F0343}", words: "log out logout sign out",
           cmd: ["qdbus6", "org.kde.LogoutPrompt", "/LogoutPrompt", "promptLogout"] },
         // these switch the launcher into a mode instead of running anything
-        { title: "Clipboard History", sub: "Launcher · or type  v ", glyph: "\u{F0A38}",
-          words: "clipboard history paste klipper", setQuery: "v " },
-        { title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
+{ title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
           words: "emoji emoticon smiley", setQuery: ":" },
         { title: "Windows", sub: "Launcher · or type  w ", glyph: "\u{F05AF}",
           words: "windows switch window task switcher", setQuery: "w " },
@@ -860,8 +817,7 @@ ShellRoot {
                                    : query.startsWith("=") ? "calc"
                                    : query.startsWith(">") ? "run"
                                    : query.startsWith(":") ? "emoji"
-                                   : query.startsWith("v ") ? "clip"
-                                   : query.startsWith("w ") ? "windows"
+: query.startsWith("w ") ? "windows"
                                    : query.startsWith("c ") ? "sessions" : "apps"
     readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
 
@@ -900,8 +856,7 @@ ShellRoot {
             return;
         }
         if (mode === "calc") { results = [calcItem()]; return; }
-        if (mode === "clip") { results = clipResults(); return; }
-        if (mode === "emoji") { results = emojiResults(); return; }
+if (mode === "emoji") { results = emojiResults(); return; }
         if (mode === "windows") { results = windowResults(); return; }
         if (mode === "sessions") { results = sessionResults(); return; }
 
@@ -1063,8 +1018,7 @@ ShellRoot {
     readonly property string footerLeft: listening ? (voxState === "recording" ? "Listening" : "Transcribing")
         : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
         : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
-        : mode === "clip" ? "Klipper · " + clips.length + " items"
-        : mode === "emoji" ? emojis.length + " emoji"
+: mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
         : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
         : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
@@ -1079,7 +1033,7 @@ ShellRoot {
             if (answer) return [["↵", "Copy"], ["⇧ ↵", "Continue in Claude Code"]];
             return [["↵", "Ask"], ["⇧ ↵", "Open in Claude Code"]];
         }
-        if (mode === "clip" || mode === "emoji") return [["↵", "Paste"], ["⇧ ↵", "Copy"]];
+        if (mode === "emoji") return [["↵", "Paste"], ["⇧ ↵", "Copy"]];
         if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
         if (mode === "run") return [["↵", "Run"]];
         if (mode === "windows") return [["↵", "Switch"]];
@@ -1090,7 +1044,7 @@ ShellRoot {
     }
 
     // ---- run ----------------------------------------------------------------
-    // copyOnly (Shift+Enter): clipboard and emoji rows copy without pasting
+    // copyOnly (Shift+Enter): emoji rows copy without pasting
     function activate(i, copyOnly) {
         const it = results[i];
         if (!it || closeLater.running) { if (!it) card.nope(); return; }
@@ -1443,7 +1397,7 @@ ShellRoot {
                                     readonly property string pick: root.mode === "emoji" && root.results[root.sel]
                                                                    ? root.results[root.sel].emoji || "" : ""
                                     text: root.mode === "claude" ? "" : root.mode === "calc" ? "\u{F00EC}"
-                                          : root.mode === "run" ? "\u{F018D}" : root.mode === "clip" ? "\u{F0A38}"
+                                          : root.mode === "run" ? "\u{F018D}"
                                           : root.mode === "emoji" ? (pick || "\u{F01F5}") : "\u{F0349}"
                                     width: 26
                                     height: 26
@@ -1684,7 +1638,7 @@ ShellRoot {
                                         text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
                                               : root.copied ? "Copied \u2713"
                                               : root.voiceNote ? root.voiceNote
-                                              : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji",
+                                              : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", emoji: "Emoji",
                                                    windows: "Windows", sessions: "Claude Sessions" })[root.mode] || ""
                                         color: chip.voice ? root.cRec : root.cTint
                                         font.family: root.uiFont
