@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.1 — 2026-11-15
+- Launcher: past commands in Run mode get the green terminal icon too (they
+  were white).
+
 ## 2.7.0 — 2026-11-15
 - Launcher: launching flings the selected row's highlight off to the right
   on the card's lean as a streak in the mode's color, with a parallelogram

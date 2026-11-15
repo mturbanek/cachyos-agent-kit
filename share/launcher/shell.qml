@@ -2309,7 +2309,7 @@ ShellRoot {
                                             anchors.centerIn: parent
                                             visible: !row.modelData.icon && !row.modelData.emoji
                                             text: row.modelData.glyph || ""
-                                            color: row.modelData.swatch || (row.modelData.accent ? root.cTint : root.cFg)
+                                            color: row.modelData.swatch || (row.modelData.accent || row.modelData.past ? root.cTint : root.cFg)
                                             font.family: root.glyphFont
                                             font.pixelSize: 24
                                         }
