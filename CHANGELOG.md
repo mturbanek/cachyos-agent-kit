@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.5.0 — 2026-11-15
+- Launcher: opens gliding down-left along its lean, leaning harder and
+  straightening as it lands; closes back up-right.
+- Launcher: a faint shine sweeps across the glass once as it opens, at the
+  card's angle.
+- Launcher: the card resizes on the sliding door's timing, so the outline
+  grows or shrinks in step with the mode switch.
+- Launcher: mode dots (`‹ ● ● … ›`) at the footer's left show where you are
+  in the Left/Right cycle; the active pill glides to the new mode and pulses
+  while Claude answers or the mic listens. Click a dot or chevron to switch.
+  Replaces the "← → Modes" hint and the single footer dot.
+- Launcher: the selection highlight stretches toward the row it moves to
+  (leading edge 110 ms, trailing 260 ms) and snaps back.
+
 ## 2.4.0 — 2026-11-15
 - Launcher: the card is a parallelogram leaning like `/` (`slant` near the
   top of `shell.qml`; 0 gives back the rectangle). Background, glow, rotating

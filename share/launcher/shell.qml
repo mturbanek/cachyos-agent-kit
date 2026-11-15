@@ -92,7 +92,10 @@ ShellRoot {
     // slant = horizontal shift per pixel of height (0.1 ≈ 5.7°); 0 = a plain
     // rectangle. The search row sits square on the axis (slantRef: its centre
     // in card coordinates); everything below steps left along the lean.
-    readonly property real slant: 0.1
+    // It leans harder while opening and straightens as it lands (card states).
+    readonly property real slantRest: 0.1
+    readonly property real slantMax: 0.3      // the most it ever leans; sizes the paddings
+    property real slant: slantRest
     readonly property real slantRef: 39
     // SVG path of a parallelogram with rounded corners: top edge from (xl, t),
     // `w` wide, `h` tall, the bottom edge shifted left by k*h.
@@ -293,28 +296,32 @@ ShellRoot {
     // Sliding doors: the card's content is snapshotted, the mode switches
     // underneath, then the snapshot slides out one side while the live new
     // mode slides in from the other, both clipped to the card's outline.
+    readonly property int modeIndex: Math.max(0, modeCycle.indexOf(prefix))
     function cycleMode(step) {
-        if (!motion || !shown) { applyCycle(step); return; }
+        const n = modeCycle.length;
+        goMode((modeIndex + step + n) % n, step);
+    }
+    // to mode `i` of modeCycle; dir 1 = the new mode comes in from the right
+    function goMode(i, dir) {
+        if (!motion || !shown) { setQuery(modeCycle[i]); return; }
         // a press mid-slide lands the pending mode at once, then slides on from there
-        if (doorWait.running) { doorWait.stop(); applyCycle(doorStep); }
+        if (doorWait.running) { doorWait.stop(); setQuery(modeCycle[doorTarget]); }
         doorAnim.stop();
-        doorStep = step;
+        doorStep = dir;
+        doorTarget = i;
         snap.width = pane.width;
         snap.height = pane.height;
         snap.scheduleUpdate();
         doorWait.restart();     // let the snapshot render before the content changes
     }
-    function applyCycle(step) {
-        const n = modeCycle.length;
-        const i = Math.max(0, modeCycle.indexOf(prefix));
-        setQuery(modeCycle[(i + step + n) % n]);
-    }
     property int doorStep: 1
+    property int doorTarget: 0
     property real doorT: 0      // 0 old mode in place .. 1 new mode in place
     readonly property bool doorOpen: doorAnim.running
     FrameAnimation {
         id: doorWait
-        onTriggered: if (currentFrame >= 2) { stop(); root.applyCycle(root.doorStep); doorAnim.restart(); }
+        // the door starts first, so the card's resize (list height) runs on the door's timing
+        onTriggered: if (currentFrame >= 2) { stop(); doorAnim.restart(); root.setQuery(root.modeCycle[root.doorTarget]); }
     }
     NumberAnimation {
         id: doorAnim
@@ -1064,7 +1071,7 @@ ShellRoot {
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
     readonly property var footerHints: prefix && !arg && !listening && !answering
-                                       ? modeHints.concat([["← →", "Modes"], ["⌫", "Back"]]) : modeHints
+                                       ? modeHints.concat([["⌫", "Back"]]) : modeHints
     readonly property var modeHints: {
         if (listening) return [["Alt+Z", "Stop"], ["Esc", "Cancel"]];
         if (mode === "claude") {
@@ -1078,7 +1085,7 @@ ShellRoot {
         if (mode === "windows") return [["↵", "Switch"]];
         if (mode === "sessions") return [["↵", "Resume"]];
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
-        if (!arg) return [["← →", "Modes"], ["?", "Ask"], ["w", "Windows"], ["c", "Sessions"]];
+        if (!arg) return [["?", "Ask"], ["w", "Windows"], ["c", "Sessions"]];
         return [["↵", "Open"], ["Esc", "Close"]];
     }
 
@@ -1204,7 +1211,7 @@ ShellRoot {
             width: 720
             height: box.height
             // nudged right so a typical tall card (the A–Z list) looks centred
-            x: Math.round((win.width - width) / 2 + root.slant * 260) + shake
+            x: Math.round((win.width - width) / 2 + root.slantRest * 260 + glide * 26) + shake
             readonly property real y0: Math.round(win.height * 0.2)
             transformOrigin: Item.Top
 
@@ -1235,24 +1242,32 @@ ShellRoot {
                 sparks.fire(p.x, p.y, root.cMode, emoji);
             }
 
-            // Opens with a small springy drop (OutBack), closes quickly with no bounce.
+            // Opens gliding down-left along its lean, leaning hard and straightening
+            // as it lands (springy, OutBack); closes back up-right, quickly.
+            // glide: 0 in place .. 1 up and to the right (see x)
+            property real glide: 0
             state: root.shown ? "on" : "off"
             states: [
-                State { name: "on";  PropertyChanges { card.y: card.y0;      card.opacity: 1; card.scale: 1 } },
-                State { name: "off"; PropertyChanges { card.y: card.y0 - (root.launched ? 48 : 14); card.opacity: 0
-                                                       card.scale: root.launched ? 1.02 : 0.94 } }
+                State { name: "on";  PropertyChanges { card.y: card.y0; card.opacity: 1; card.scale: 1; card.glide: 0
+                                                       root.slant: root.slantRest } },
+                State { name: "off"; PropertyChanges { card.y: card.y0 - (root.launched ? 48 : 30); card.opacity: 0
+                                                       card.scale: root.launched ? 1.02 : 0.96
+                                                       card.glide: root.launched ? 1.4 : 1
+                                                       root.slant: root.launched ? 0.2 : 0.26 } }
             ]
             transitions: [
                 Transition {
                     to: "on"
                     enabled: root.motion
-                    NumberAnimation { property: "opacity"; duration: 120; easing.type: Easing.OutCubic }
-                    NumberAnimation { properties: "scale,y"; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                    NumberAnimation { property: "opacity"; duration: 140; easing.type: Easing.OutCubic }
+                    NumberAnimation { properties: "scale,y,glide"; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
+                    NumberAnimation { target: root; property: "slant"; duration: 380; easing.type: Easing.OutBack; easing.overshoot: 1.8 }
                 },
                 Transition {
                     to: "off"
                     enabled: root.motion
-                    NumberAnimation { properties: "opacity,scale,y"; duration: root.launched ? 190 : 110; easing.type: Easing.InCubic }
+                    NumberAnimation { properties: "opacity,scale,y,glide"; duration: root.launched ? 190 : 130; easing.type: Easing.InCubic }
+                    NumberAnimation { target: root; property: "slant"; duration: root.launched ? 190 : 130; easing.type: Easing.InCubic }
                 }
             ]
 
@@ -1305,6 +1320,66 @@ ShellRoot {
                         GradientStop { position: 1; color: "transparent" }
                     }
                 }
+                // A shine sweeps once across the glass as the card lands, at the
+                // card's own angle; masked to the outline, under the content.
+                Item {
+                    id: shine
+                    readonly property real pad: Math.ceil(root.slantMax * 800)
+                    property real t: -1     // -1 idle, 0..1 sweeping left to right
+                    visible: t >= 0
+                    x: -pad
+                    width: box.width + 2 * pad
+                    height: box.height
+                    layer.enabled: visible
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: shineMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
+                    }
+                    Shape {
+                        id: shineMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: true
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            fillColor: "white"
+                            strokeColor: "transparent"
+                            PathSvg { path: root.paraInset(shine.pad + root.slant * root.slantRef, 0, box.width, box.height,
+                                                           root.slant, box.radius, 1) }
+                        }
+                    }
+                    Rectangle {
+                        width: 160
+                        height: parent.height * 1.6
+                        y: -parent.height * 0.3
+                        x: shine.pad - 260 + (box.width + 420) * Math.max(0, shine.t)
+                        rotation: Math.atan(root.slant) * 180 / Math.PI
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 0.45; color: root.tint(root.cFg, 0.07) }
+                            GradientStop { position: 0.5; color: root.tint(root.cFg, 0.13) }
+                            GradientStop { position: 0.55; color: root.tint(root.cFg, 0.07) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                    }
+                    SequentialAnimation {
+                        id: shineAnim
+                        PauseAnimation { duration: 160 }
+                        NumberAnimation { target: shine; property: "t"; from: 0; to: 1; duration: 800; easing.type: Easing.InOutSine }
+                        ScriptAction { script: shine.t = -1 }
+                    }
+                    Connections {
+                        target: root
+                        function onShownChanged() {
+                            if (root.shown && root.motion) shineAnim.restart();
+                            else { shineAnim.stop(); shine.t = -1; }
+                        }
+                    }
+                }
+
                 // swallow clicks on the card's padding so they don't reach `outside`
                 // (widened to take in the lower-left of the lean)
                 MouseArea {
@@ -1319,7 +1394,7 @@ ShellRoot {
                 // card on each side so rows leaning left aren't cut off.
                 Item {
                     id: stage
-                    readonly property real pad: Math.ceil(root.slant * 800)
+                    readonly property real pad: Math.ceil(root.slantMax * 800)
                     // card's left edge at the top, in stage coordinates
                     readonly property real edge0: pad + root.slant * root.slantRef
                     x: -pad
@@ -1829,7 +1904,7 @@ ShellRoot {
                                 // Rows shift left along the lean, so the view is widened by
                                 // `pad` each side (its clip would cut them off) and rows sit
                                 // `pad` in; rowLean() is a row's shift at its centre.
-                                readonly property real pad: Math.ceil(root.slant * 800)
+                                readonly property real pad: Math.ceil(root.slantMax * 800)
                                 function rowLean(y, h) { return pad + box.leanAt(col.y + list.y + y - list.contentY + h / 2); }
                                 x: -pad
                                 width: parent.width + 2 * pad
@@ -1852,12 +1927,33 @@ ShellRoot {
                                 highlight: Item {
                                     id: hl
                                     width: list.width - 2 * list.pad
-                                    height: list.currentItem ? list.currentItem.height : 56
-                                    y: list.currentItem ? list.currentItem.y : 0
+                                    // Stretchy: the leading edge races to the new row and the trailing
+                                    // edge follows, so it stretches toward the move and snaps back.
+                                    readonly property real tTop: list.currentItem ? list.currentItem.y : 0
+                                    readonly property real tBot: list.currentItem ? list.currentItem.y + list.currentItem.height : 56
+                                    property real eTop: 0
+                                    property real eBot: 56
+                                    property bool down: true
+                                    function sync() {
+                                        down = tTop >= eTop;
+                                        eTop = tTop;
+                                        eBot = tBot;
+                                    }
+                                    onTTopChanged: sync()
+                                    onTBotChanged: sync()
+                                    Component.onCompleted: { eTop = tTop; eBot = tBot; }
+                                    y: eTop
+                                    height: Math.max(8, eBot - eTop)
                                     transform: Translate { x: list.rowLean(hl.y, hl.height) }
-                                    Behavior on y {
-                                        enabled: root.motion
-                                        NumberAnimation { duration: 190; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+                                    Behavior on eTop {
+                                        enabled: root.motion && root.shown
+                                        NumberAnimation { duration: hl.down ? 260 : 110; easing.type: hl.down ? Easing.OutBack : Easing.OutCubic
+                                                          easing.overshoot: 1.2 }
+                                    }
+                                    Behavior on eBot {
+                                        enabled: root.motion && root.shown
+                                        NumberAnimation { duration: hl.down ? 110 : 260; easing.type: hl.down ? Easing.OutCubic : Easing.OutBack
+                                                          easing.overshoot: 1.2 }
                                     }
                                     // a little parallelogram of its own, on the card's lean
                                     Shape {
@@ -1885,7 +1981,13 @@ ShellRoot {
                                         color: root.cTint
                                     }
                                 }
-                                Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                // during a door the card resizes on the door's timing, in step with it
+                                Behavior on height {
+                                    NumberAnimation {
+                                        duration: root.doorOpen ? doorAnim.duration : 120
+                                        easing.type: root.doorOpen ? Easing.OutQuart : Easing.OutCubic
+                                    }
+                                }
 
                                 delegate: Item {
                                     id: row
@@ -2040,21 +2142,9 @@ ShellRoot {
                                 transform: Translate { x: box.leanAt(col.y + footer.y + footer.height / 2) }
                                 Rectangle { width: parent.width; height: 1; color: root.tint(root.cFg, 0.07) }
                                 Row {
-                                    x: 12; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
+                                    x: 8 + modeDots.width + 12   // after the mode dots (on the stage)
+                                    anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
                                     spacing: 7
-                                    Rectangle {
-                                        id: footDot
-                                        width: 7; height: 7; radius: 3.5
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        color: root.cTint
-                                        SequentialAnimation on opacity {
-                                            running: (root.answering || root.listening) && root.motion
-                                            loops: Animation.Infinite
-                                            onRunningChanged: if (!running) footDot.opacity = 1
-                                            NumberAnimation { to: 0.25; duration: 450 }
-                                            NumberAnimation { to: 1; duration: 450 }
-                                        }
-                                    }
                                     Text {
                                         text: root.footerLeft
                                         color: root.cMuted
@@ -2121,6 +2211,67 @@ ShellRoot {
                         visible: root.doorOpen || doorWait.running
                         x: root.doorOpen ? -root.doorStep * box.width * root.doorT : 0
                         opacity: root.doorOpen ? 1 - 0.55 * root.doorT : 0.01
+                    }
+                    // Where you are in the Left/Right cycle: ‹ dots › at the footer's
+                    // left. It sits on the stage, not the pane, so it stays put while
+                    // the doors slide and the active pill glides to the new mode.
+                    // Click a dot (or a chevron) to go there.
+                    Row {
+                        id: modeDots
+                        readonly property real cy: col.y + footer.y + footer.height / 2 + 3
+                        x: col.x + 8 + box.leanAt(cy)
+                        y: cy - height / 2
+                        spacing: 5
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\u2039"
+                            color: prevArea.containsMouse ? root.cFg : root.cMuted
+                            font.family: root.uiFont
+                            font.pixelSize: 15
+                            MouseArea { id: prevArea; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true
+                                        onClicked: root.cycleMode(-1) }
+                        }
+                        Repeater {
+                            model: root.modeCycle.length
+                            Rectangle {
+                                id: dot
+                                required property int index
+                                readonly property bool on: index === root.modeIndex
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: on ? 16 : 6
+                                height: 6
+                                radius: 3
+                                color: on ? root.cTint : root.tint(root.cFg, dotArea.containsMouse ? 0.5 : 0.22)
+                                Behavior on width {
+                                    enabled: root.motion
+                                    NumberAnimation { duration: 340; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                                }
+                                // breathes while Claude answers or the mic listens
+                                SequentialAnimation on opacity {
+                                    running: dot.on && (root.answering || root.listening) && root.motion
+                                    loops: Animation.Infinite
+                                    onRunningChanged: if (!running) dot.opacity = 1
+                                    NumberAnimation { to: 0.3; duration: 450 }
+                                    NumberAnimation { to: 1; duration: 450 }
+                                }
+                                MouseArea {
+                                    id: dotArea
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    hoverEnabled: true
+                                    onClicked: if (!dot.on) root.goMode(dot.index, dot.index > root.modeIndex ? 1 : -1)
+                                }
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\u203A"
+                            color: nextArea.containsMouse ? root.cFg : root.cMuted
+                            font.family: root.uiFont
+                            font.pixelSize: 15
+                            MouseArea { id: nextArea; anchors.fill: parent; anchors.margins: -5; hoverEnabled: true
+                                        onClicked: root.cycleMode(1) }
+                        }
                     }
                     // the incoming door's leading edge: a bright seam on the lean
                     Shape {
