@@ -408,6 +408,7 @@ ShellRoot {
         gamesProc.running = true;
         setQuery(text);
         sel = 0;
+        selFresh = true;
         keyboardTakes();
         refresh();
         shown = true;
@@ -971,7 +972,11 @@ ShellRoot {
     // Deferred: this handler can run before the `mode`/`arg` bindings have
     // seen the new query, which ranked the previous query (and a voice
     // transcript, set in one go, was never ranked at all).
-    onQueryChanged: { sel = 0; Qt.callLater(refresh); }
+    onQueryChanged: { sel = 0; selFresh = true; Qt.callLater(refresh); }
+    // set when the query changes (or the launcher opens) until the next
+    // refresh, which picks the starting row: 0, or none (-1) in an empty Run
+    // box, so Enter can't re-run the last command by accident
+    property bool selFresh: false
 
     // The app list is scanned in the background on first use: touch it at
     // startup, and re-rank whenever it fills in or an app is (un)installed.
@@ -992,7 +997,13 @@ ShellRoot {
                          glyph: "\u{F06A9}", accent: true, claudeAsk: true }];
             return;
         }
-        if (mode === "run") { results = runResults(); return; }
+        if (mode === "run") {
+            results = runResults();
+            if (selFresh && !arg && results.length && results[0].past) sel = -1;
+            selFresh = false;
+            return;
+        }
+        selFresh = false;
         if (mode === "calc") { results = [calcItem()]; return; }
         if (mode === "emoji") { results = emojiResults(); return; }
         if (mode === "windows") { results = windowResults(); return; }
@@ -1189,7 +1200,8 @@ ShellRoot {
         }
         if (mode === "emoji") return [["↵", "Copy"]];
         if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
-        if (mode === "run") return results[sel] && results[sel].past ? [["↵", "Run"], ["⇧ ↵", "Edit"]] : [["↵", "Run"]];
+        if (mode === "run") return sel < 0 ? [["↓", "Pick a past command"]]
+                                 : results[sel] && results[sel].past ? [["↵", "Run"], ["⇧ ↵", "Edit"]] : [["↵", "Run"]];
         if (mode === "windows") return [["↵", "Switch"]];
         if (mode === "sessions") return [["↵", "Resume"]];
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
@@ -1248,10 +1260,6 @@ ShellRoot {
             // so restarting this service never takes your apps down with it.
             Quickshell.execDetached(["kstart", "--application", it.entry.id]);
             recordLaunch(it.entry.id);
-            const h = Object.assign({}, history);
-            h[it.entry.id] = { n: ((h[it.entry.id] || {}).n || 0) + 1, t: Date.now() };
-            history = h;
-            historyFile.setText(JSON.stringify(h));
         } else if (it.file) {
             Quickshell.execDetached(copyOnly && !it.dir ? ["dolphin", "--select", it.file] : ["kde-open", it.file]);
         } else if (it.window) {
@@ -1262,6 +1270,9 @@ ShellRoot {
             if (it.histKey) {
                 const h = Object.assign({}, history);
                 h[it.histKey] = { n: ((h[it.histKey] || {}).n || 0) + 1, t: Date.now() };
+                // run history keeps the 50 newest commands
+                const runs = Object.keys(h).filter(k => k.startsWith("run:")).sort((a, b) => h[b].t - h[a].t);
+                for (const k of runs.slice(50)) delete h[k];
                 history = h;
                 historyFile.setText(JSON.stringify(h));
             }
@@ -1292,7 +1303,7 @@ ShellRoot {
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         mask: Region { item: root.shown ? outside : null }
-        WlrLayershell.layer: root.shown || card.opacity > 0 ? WlrLayer.Overlay : WlrLayer.Background
+        WlrLayershell.layer: root.shown || card.opacity > 0 || fling.running ? WlrLayer.Overlay : WlrLayer.Background
         WlrLayershell.namespace: "agent-launcher"
         // Frosted glass: the compositor blurs whatever is behind the card.
         // Regions are only rectangles, so the slanted card is blurred as a stack
@@ -1356,10 +1367,16 @@ ShellRoot {
                 hop.restart();
                 doubleBlink.restart();
             }
+            // Launching: an emoji pick throws a handful of that emoji; anything
+            // else is flung (see `fling`, outside the card so its fade doesn't cut it).
             function celebrate(emoji) {
-                if (!root.motion || !list.currentItem) return;
-                const p = list.currentItem.mapToItem(card, 33, 28);
-                sparks.fire(p.x, p.y, root.cMode, emoji);
+                if (!root.motion || !list.currentItem || !list.visible) return;
+                if (emoji) {
+                    const p = list.currentItem.mapToItem(card, 33, 28);
+                    sparks.fire(p.x, p.y, root.cMode, emoji);
+                } else {
+                    fling.fire(list.currentItem);
+                }
             }
 
             // Opens gliding down-left along its lean, leaning hard and straightening
@@ -1497,6 +1514,18 @@ ShellRoot {
                             if (root.shown && root.motion) shineAnim.restart();
                             else { shineAnim.stop(); shine.t = -1; }
                         }
+                    }
+                }
+
+                // Mouse wheel over the card scrolls the results (the list itself
+                // isn't interactive, see `list`); the answer panel scrolls itself.
+                WheelHandler {
+                    id: listWheel
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (ev) => {
+                        if (!list.visible || list.contentHeight <= list.height) return;
+                        const d = ev.pixelDelta.y || ev.angleDelta.y / 120 * 56 * 2;
+                        list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, list.contentY - d));
                     }
                 }
 
@@ -1775,7 +1804,7 @@ ShellRoot {
                                         else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
                                             if (n) root.sel = (root.sel + 1) % n;
                                         } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab || (ctrl && (ev.key === Qt.Key_K || ev.key === Qt.Key_P))) {
-                                            if (n) root.sel = (root.sel - 1 + n) % n;
+                                            if (n) root.sel = root.sel < 0 ? n - 1 : (root.sel - 1 + n) % n;
                                         } else if (ev.key === Qt.Key_PageDown) {
                                             if (n) root.sel = Math.min(n - 1, root.sel + root.maxRows - 1);
                                         } else if (ev.key === Qt.Key_PageUp) {
@@ -2029,10 +2058,14 @@ ShellRoot {
                                 function rowLean(y, h) { return pad + box.leanAt(col.y + list.y + y - list.contentY + h / 2); }
                                 x: -pad
                                 width: parent.width + 2 * pad
+                                // Not a drag area: it reaches `pad` past the card, and as a
+                                // Flickable it took presses there, so a click just beside
+                                // the card didn't close the launcher. The wheel scrolls it
+                                // through `listWheel` on the card instead.
+                                interactive: false
                                 visible: !root.answerShown
                                 // at most maxRows rows tall; longer lists (all apps A–Z) scroll
                                 height: visible ? Math.min(contentHeight, root.maxRows * 56) : 0
-                                interactive: contentHeight > height
                                 boundsBehavior: Flickable.StopAtBounds
                                 clip: true
                                 model: root.results
@@ -2040,13 +2073,14 @@ ShellRoot {
                                 // keep the selected row in view when the keys move it
                                 Connections {
                                     target: root
-                                    function onSelChanged() { list.positionViewAtIndex(root.sel, ListView.Contain); }
+                                    function onSelChanged() { if (root.sel >= 0) list.positionViewAtIndex(root.sel, ListView.Contain); }
                                     function onResultsChanged() { list.positionViewAtBeginning(); }
                                 }
                                 // The highlight is moved by hand so it can overshoot a little.
                                 highlightFollowsCurrentItem: false
                                 highlight: Item {
                                     id: hl
+                                    opacity: root.launched || !list.currentItem ? 0 : 1    // its flung copy takes over
                                     width: list.width - 2 * list.pad
                                     // Stretchy: the leading edge races to the new row and the trailing
                                     // edge follows, so it stretches toward the move and snaps back.
@@ -2550,6 +2584,75 @@ ShellRoot {
                     }
                     // outer edge minus inner edge = a 2px rounded ring
                     PathSvg { path: box.outline(0) + " " + box.outline(2) }
+                }
+            }
+        }
+
+        // Launch: the selected row's highlight is flung off to the right on the
+        // card's lean, stretching into a streak brightest at its leading edge,
+        // while a parallelogram ripple spreads from the row underneath (in step
+        // with the keyboard's rgb-cue ripple). On the window, not the card, so
+        // it outlives the card's quick fade.
+        Item {
+            id: fling
+            z: 20
+            property real t: 1          // streak: 0 at the row .. 1 gone
+            property real rt: 1         // ripple: 0 at the row .. 1 spread out
+            property real w: 0
+            property real h: 0
+            property color col: "white"
+            readonly property real k: root.slantRest
+            readonly property real travel: 560
+            readonly property bool running: flingAnim.running
+            visible: running
+            function fire(rowItem) {
+                const p = rowItem.mapToItem(win.contentItem, 0, 0);
+                fling.x = p.x; fling.y = p.y; fling.w = rowItem.width; fling.h = rowItem.height;
+                fling.col = root.cMode;
+                flingAnim.restart();
+            }
+            ParallelAnimation {
+                id: flingAnim
+                NumberAnimation { target: fling; property: "t"; from: 0; to: 1; duration: 320; easing.type: Easing.InCubic }
+                NumberAnimation { target: fling; property: "rt"; from: 0; to: 1; duration: 560; easing.type: Easing.OutCubic }
+            }
+            // the ripple, under the streak
+            Shape {
+                width: fling.w; height: fling.h
+                opacity: 0.85 * (1 - fling.rt)
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: fling.col
+                    strokeWidth: 3 - 2 * fling.rt
+                    PathSvg {
+                        path: root.paraInset(fling.k * fling.h / 2 + 0.5, 0.5, fling.w - fling.k * fling.h - 1, fling.h - 1,
+                                             fling.k, 12, -56 * fling.rt)
+                    }
+                }
+            }
+            // the streak: its leading edge races ahead, the tail follows slower
+            Shape {
+                id: streak
+                width: fling.w; height: fling.h
+                y: -14 * fling.t                       // drifts up a touch, along with the card
+                opacity: fling.t < 0.5 ? 1 : (1 - fling.t) / 0.5
+                preferredRendererType: Shape.CurveRenderer
+                readonly property real lead: fling.w + fling.travel * fling.t
+                readonly property real tail: fling.travel * 0.45 * fling.t
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillGradient: LinearGradient {
+                        x1: streak.tail; y1: 0; x2: streak.lead; y2: 0
+                        GradientStop { position: 0; color: root.tint(fling.col, 0) }
+                        GradientStop { position: 0.6; color: root.tint(fling.col, 0.30) }
+                        GradientStop { position: 0.94; color: root.tint(Qt.lighter(fling.col, 1.35), 0.85) }
+                        GradientStop { position: 1; color: root.tint(Qt.lighter(fling.col, 1.7), 1) }
+                    }
+                    PathSvg {
+                        path: root.paraPath(streak.tail + fling.k * fling.h / 2, 0, streak.lead - streak.tail - fling.k * fling.h,
+                                            fling.h, fling.k, 12)
+                    }
                 }
             }
         }

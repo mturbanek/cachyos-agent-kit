@@ -68,7 +68,7 @@ This endpoint is undocumented and may change.
 | `2+2*3` | arithmetic is answered as the first row; Enter copies it |
 | `= 3 ft to cm` | qalc: units, currencies, functions |
 | `? how many ml in a cup` | `Enter` streams a short answer into the launcher; `Enter` again copies it, `Shift+Enter` continues in Claude Code |
-| `> htop` | runs a command in kitty; below it, commands you've run from here before, newest first (`Shift+Enter` on one puts it in the box to edit) |
+| `> htop` | runs a command in kitty; below it, the last 50 commands you've run from here, newest first; with the box empty nothing is selected until you press `Down`, and `Shift+Enter` on one puts it in the box to edit |
 | `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
 | `:` or `: party` | emoji by name or keyword (Plasma's emoji list); `Enter` copies it; the ones you use float to the top |
 | `w ` or `w fire` | open windows, by title or app (KWin's window list); `Enter` switches to it. Typing an app's name also lists its open windows (up to 2) below the app |

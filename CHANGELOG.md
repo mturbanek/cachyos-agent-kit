@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.7.0 — 2026-11-15
+- Launcher: launching flings the selected row's highlight off to the right
+  on the card's lean as a streak in the mode's color, with a parallelogram
+  ripple spreading from the row underneath (in step with the keyboard's
+  rgb-cue ripple). Emoji picks still throw a handful of that emoji.
+- Launcher: a click just beside the card closes it again. The results list
+  reaches 240 px past the card so leaning rows aren't clipped, and as a
+  Flickable it swallowed presses there; it's no longer interactive and the
+  mouse wheel over the card scrolls it instead.
+- Launcher: an empty Run box has no row selected (Enter does nothing until
+  Down or typing), so Meta+Space → Right → Enter can't re-run the last
+  command by accident. Run history keeps the 50 newest commands.
+- Launcher: no fling from the hidden list while Claude's answer panel is
+  showing; app launches are no longer written to the launcher's own history
+  (unused since 2.6.0).
+
 ## 2.6.0 — 2026-11-15
 - Launcher: matched letters are highlighted (bold, in the mode's color) in
   result titles.
