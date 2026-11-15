@@ -12,6 +12,9 @@
 //   w text      open windows (KWin's window runner); Enter switches to it
 //   (games from Steam and Faugus show up in the app search too)
 //   c text      recent Claude Code sessions; Enter resumes one in its folder
+//   ~/ or /     walk folders: Tab into, Shift+Tab up, Enter opens
+//   (files and folders under ~ by name, and app actions like "firefox
+//   private", show up in the app search; Shift+Enter on an app lists its actions)
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
 //   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
@@ -85,7 +88,8 @@ ShellRoot {
                                  : mode === "run" ? "#5BC97A"
                                  : mode === "emoji" ? "#F5C542"
                                  : mode === "windows" ? "#8AA4FF"
-                                 : mode === "sessions" ? "#C08457" : cAccent
+                                 : mode === "sessions" ? "#C08457"
+                                 : mode === "files" ? "#E58FD0" : cAccent
     // ---- shape: the card is a parallelogram leaning like "/" ------------------
     // slant = horizontal shift per pixel of height (0.1 ≈ 5.7°); 0 = a plain
     // rectangle. The search row sits square on the axis (slantRef: its centre
@@ -284,6 +288,137 @@ ShellRoot {
         }
     }
 
+    // Every file and folder under ~ by name, for search (see fileRows in
+    // refresh). fd skips hidden and git-ignored paths; Wine prefixes and game
+    // installs are skipped too (thousands of DLLs nobody searches for).
+    // Read in the background when the launcher opens, at most once a minute
+    // (~10 ms for ~1k paths); matching happens in memory as you type.
+    property var fileIndex: []      // [{ path, name, nl (lowercase name), dir, depth }]
+    property real fileIndexAt: 0
+    readonly property var indexSkip: ["Faugus", "Games", "drive_c", "pfx", "node_modules", "__pycache__", "steamapps"]
+    Process {
+        id: indexProc
+        command: ["sh", "-c", "for t in d f; do fd . \"$HOME\" -t \"$t\" --max-depth 8 \"$@\" | sed \"s/^/$t\\t/\"; done",
+                  "sh"].concat([].concat(...root.indexSkip.map(x => ["-E", x])))
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const out = [], base = root.home.split("/").length;
+                for (const line of this.text.split("\n")) {
+                    if (line.length < 3) continue;
+                    const path = line.slice(2).replace(/\/$/, "");
+                    const name = path.split("/").pop();
+                    out.push({ path: path, name: name, nl: name.toLowerCase(), dir: line[0] === "d",
+                               depth: path.split("/").length - base });
+                }
+                root.fileIndex = out;
+                root.fileIndexAt = Date.now();
+                if (root.shown && root.arg.length >= 3 && root.mode === "apps") root.refresh();
+            }
+        }
+    }
+    // every letter of q appears in t in order: a cheap filter before score()
+    function subseq(q, t) {
+        let i = 0;
+        for (let j = 0; j < t.length && i < q.length; j++) if (t[j] === q[i]) i++;
+        return i === q.length;
+    }
+
+    // ---- files: walk folders by typing a path --------------------------------
+    // A query starting with ~/ or / lists that folder, filtered by what follows
+    // the last slash. Tab goes into the selected folder (or fills in a file
+    // name), Shift+Tab or Backspace after a slash goes up a level; each move
+    // slides like a mode switch. Listings are cached until the launcher closes.
+    property var dirCache: ({})     // real path -> [{ name, dir, t }] or { missing: true }
+    property string dirWant: ""     // the folder the current query wants listed
+    property var pendingNav: null   // { q, dir }: slide there once its listing is in
+    property string pathSelect: ""  // after going up, select the folder we came from
+    function splitPath(q) { const i = q.lastIndexOf("/"); return [q.slice(0, i + 1), q.slice(i + 1)]; }
+    function realDir(typed) {
+        const p = typed.startsWith("~") ? home + typed.slice(1) : typed;
+        return p.length > 1 ? p.replace(/\/+$/, "") : p;
+    }
+    function listDir(d) {
+        dirWant = d;
+        if (dirCache[d] || dirProc.running) return;   // dirProc's onExited picks up the newest dirWant
+        dirProc.dir = d;
+        dirProc.command = ["sh", "-c", "[ -d \"$1\" ] || { echo MISSING; exit 0; }; " +
+                           "find \"$1\" -mindepth 1 -maxdepth 1 -printf '%Y\\t%T@\\t%f\\n'", "sh", d];
+        dirProc.running = true;
+    }
+    Process {
+        id: dirProc
+        property string dir: ""
+        stdout: StdioCollector { onStreamFinished: root.dirListed(dirProc.dir, this.text) }
+        // the query moved on to another folder while this one was read
+        onExited: if (root.dirWant && !root.dirCache[root.dirWant]) root.listDir(root.dirWant)
+    }
+    function dirListed(dir, text) {
+        const ents = [];
+        // plain indexing: destructuring here mixed up the fields (QML engine quirk)
+        for (const line of text.split("\n")) {
+            const f = line.split("\t");
+            if (f.length < 3 || !f[2]) continue;
+            ents.push({ name: String(f.slice(2).join("\t")), dir: f[0] === "d", t: Number(f[1]) || 0 });
+        }
+        const c = Object.assign({}, dirCache);
+        c[dir] = text.startsWith("MISSING") ? { missing: true } : ents;
+        dirCache = c;
+        const nav = pendingNav;
+        if (nav && realDir(splitPath(nav.q)[0]) === dir) { pendingNav = null; goQuery(nav.q, nav.dir); }
+        if (shown && mode === "files") Qt.callLater(refresh);
+    }
+    function pathResults() {
+        const [typed, seg] = splitPath(query), d = realDir(typed);
+        const ents = dirCache[d];
+        if (!ents) { listDir(d); return [{ title: "Reading " + typed + "…", sub: "Files", glyph: "\u{F024B}" }]; }
+        if (ents.missing) return [{ title: "No folder " + typed, sub: "Files", glyph: "\u{F0256}" }];
+        const q = seg.toLowerCase(), hidden = seg.startsWith(".");
+        let out = [];
+        for (const e of ents) {
+            if (!hidden && e.name.startsWith(".")) continue;
+            const m = q ? score(q, e.name) : 1;
+            if (m <= 0) continue;
+            const it = fileItem({ path: (d === "/" ? "" : d) + "/" + e.name, dir: e.dir, score: 0, t: e.t }, m);
+            it.sub = e.dir ? "Folder" : "File · " + ago(e.t * 1000);
+            out.push(it);
+        }
+        if (q && out.some(r => r.match >= 55)) out = out.filter(r => r.match >= 40);
+        out.sort((a, b) => (q ? b.match - a.match : 0) || (b.dir - a.dir)
+                           || a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
+        out = out.slice(0, 400);
+        if (pathSelect) {
+            const i = out.findIndex(r => r.title === pathSelect);
+            pathSelect = "";
+            if (i >= 0) Qt.callLater(() => selectRow(i));
+        }
+        if (!out.length) return [{ title: q ? "Nothing like that in " + typed : typed + " is empty", sub: "Files", glyph: "\u{F024B}" }];
+        return out;
+    }
+    // Tab: into the selected folder, or fill in the selected file's name
+    function pathInto() {
+        const it = results[sel];
+        if (!it || !it.file) { card.nope(); return; }
+        const typed = splitPath(query)[0];
+        if (it.dir) navTo(typed + it.title + "/", 1);
+        else setQuery(typed + it.title);
+    }
+    // Shift+Tab / Backspace after a slash: up one folder, the one we left selected
+    function pathUp() {
+        const typed = splitPath(query)[0];
+        const d = realDir(typed);
+        if (d === "/") { card.nope(); return; }
+        const parent = d.slice(0, d.lastIndexOf("/")) || "/";
+        const shown = typed === "~/" ? parent : typed.slice(0, typed.slice(0, -1).lastIndexOf("/") + 1) || "/";
+        pathSelect = d.split("/").pop();
+        navTo(shown.endsWith("/") ? shown : shown + "/", -1);
+    }
+    function navTo(q, dir) {
+        const d = realDir(splitPath(q)[0]);
+        if (dirCache[d] || !motion) { goQuery(q, dir); return; }
+        pendingNav = { q: q, dir: dir };
+        listDir(d);
+    }
+
     // ---- whimsy -------------------------------------------------------------
     property bool launched: false   // closing because something ran: swoosh up
     property bool copied: false     // calc result copied: say so before closing
@@ -298,7 +433,8 @@ ShellRoot {
                       "Type  sleep  to tuck the PC in", "Ctrl+J / Ctrl+K to hop around",
                       ": party  finds an emoji",
                       "w  jumps to an open window", "c  picks up a Claude session",
-                      "\u2190 \u2192  flip through the modes"];
+                      "\u2190 \u2192  flip through the modes",
+                      "~/  walks your folders, Tab goes in"];
         if (lightNames.length) tips.push("Try  lights purple");
         if (hasVoice) tips.push("Alt+Z, then just say it");
         return Math.random() < 0.5 ? hello : "\u2726  " + tips[Math.floor(Math.random() * tips.length)];
@@ -334,26 +470,28 @@ ShellRoot {
         goMode((modeIndex + step + n) % n, step);
     }
     // to mode `i` of modeCycle; dir 1 = the new mode comes in from the right
-    function goMode(i, dir) {
-        if (!motion || !shown) { setQuery(modeCycle[i]); return; }
-        // a press mid-slide lands the pending mode at once, then slides on from there
-        if (doorWait.running) { doorWait.stop(); setQuery(modeCycle[doorTarget]); }
+    function goMode(i, dir) { goQuery(modeCycle[i], dir); }
+    // slide to any query (a mode, or a folder in Files)
+    function goQuery(q, dir) {
+        if (!motion || !shown) { setQuery(q); return; }
+        // a press mid-slide lands the pending one at once, then slides on from there
+        if (doorWait.running) { doorWait.stop(); setQuery(doorQuery); }
         doorAnim.stop();
         doorStep = dir;
-        doorTarget = i;
+        doorQuery = q;
         snap.width = pane.width;
         snap.height = pane.height;
         snap.scheduleUpdate();
         doorWait.restart();     // let the snapshot render before the content changes
     }
     property int doorStep: 1
-    property int doorTarget: 0
+    property string doorQuery: ""
     property real doorT: 0      // 0 old mode in place .. 1 new mode in place
     readonly property bool doorOpen: doorAnim.running
     FrameAnimation {
         id: doorWait
         // the door starts first, so the card's resize (list height) runs on the door's timing
-        onTriggered: if (currentFrame >= 2) { stop(); doorAnim.restart(); root.setQuery(root.modeCycle[root.doorTarget]); }
+        onTriggered: if (currentFrame >= 2) { stop(); doorAnim.restart(); root.setQuery(root.doorQuery); }
     }
     NumberAnimation {
         id: doorAnim
@@ -405,6 +543,9 @@ ShellRoot {
         greeting = pickGreeting();
         usage.running = true;
         filesProc.running = true;
+        if (Date.now() - fileIndexAt > 60000 && !indexProc.running) indexProc.running = true;
+        dirCache = ({});
+        pendingNav = null;
         winProc.running = true;
         gamesProc.running = true;
         setQuery(text);
@@ -777,7 +918,7 @@ ShellRoot {
         if (it.setQuery) return "Go";
         if (it.copy) return "Copy";
         if (it.calc) return calcOut ? "Copy" : "";
-        if (it.entry || it.file) return "Open";
+        if (it.entry || it.file || it.action) return "Open";
         if (it.window) return "Switch";
         if (it.cmd) return mode === "sessions" ? "Resume" : mode === "run" ? "Run" : it.histKey ? "Play" : "Run";
         return "";
@@ -963,8 +1104,11 @@ ShellRoot {
                                    : query.startsWith(">") ? "run"
                                    : query.startsWith(":") ? "emoji"
                                    : query.startsWith("w ") ? "windows"
-                                   : query.startsWith("c ") ? "sessions" : "apps"
-    readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
+                                   : query.startsWith("c ") ? "sessions"
+                                   : query.startsWith("~/") || query.startsWith("/") ? "files" : "apps"
+    readonly property string arg: mode === "apps" ? query.trim() : mode === "files" ? query : query.slice(1).trim()
+    // what matched letters are highlighted against: in Files, what follows the last slash
+    readonly property string hlQuery: (mode === "files" ? splitPath(query)[1] : arg).toLowerCase()
 
     function isArithmetic(s) {
         return /^[\d\s.,+\-*\/^%()]+$/.test(s) && /\d/.test(s) && /[+\-*\/^%]/.test(s.replace(/^-/, ""));
@@ -973,7 +1117,7 @@ ShellRoot {
     // Deferred: this handler can run before the `mode`/`arg` bindings have
     // seen the new query, which ranked the previous query (and a voice
     // transcript, set in one go, was never ranked at all).
-    onQueryChanged: { sel = 0; selFresh = true; Qt.callLater(refresh); }
+    onQueryChanged: { sel = 0; selFresh = true; expandedApp = ""; Qt.callLater(refresh); }
     // set when the query changes (or the launcher opens) until the next
     // refresh, which picks the starting row: 0, or none (-1) in an empty Run
     // box, so Enter can't re-run the last command by accident
@@ -985,7 +1129,35 @@ ShellRoot {
         target: DesktopEntries.applications
         function onValuesChanged() { if (root.shown) root.refresh(); }
     }
-    Component.onCompleted: DesktopEntries.applications.values.length
+    Component.onCompleted: { DesktopEntries.applications.values.length; indexProc.running = true; }
+
+    // ---- app actions ----------------------------------------------------------
+    // Shift+Enter on an app with actions lists them under it (again hides them).
+    property string expandedApp: ""
+    function actionItem(e, a) {
+        return { title: a.name, sub: e.name + " · action", icon: a.icon || e.icon, action: a, actApp: e };
+    }
+    function withActions(list) {
+        if (!expandedApp) return list;
+        const i = list.findIndex(r => r.entry && r.entry.id === expandedApp);
+        if (i < 0) return list;
+        const e = list[i].entry;
+        const kids = e.actions.map(a => Object.assign(actionItem(e, a), { child: true, sub: "" }));
+        return list.slice(0, i + 1).concat(kids, list.slice(i + 1));
+    }
+    function toggleActions(i) {
+        const e = results[i].entry;
+        const open = expandedApp !== e.id;
+        expandedApp = open ? e.id : "";
+        refresh();
+        const j = results.findIndex(r => r.entry && r.entry.id === e.id);
+        selectRow(open ? j + 1 : j);
+    }
+    // select a row and scroll it into view (a refresh scrolls back to the top)
+    function selectRow(i) {
+        sel = i;
+        list.positionViewAtIndex(i, ListView.Contain);
+    }
 
     function wantsCalc() { return mode === "calc" || (mode === "apps" && isArithmetic(arg)); }
 
@@ -1009,6 +1181,7 @@ ShellRoot {
         if (mode === "emoji") { results = emojiResults(); return; }
         if (mode === "windows") { results = windowResults(); return; }
         if (mode === "sessions") { results = sessionResults(); return; }
+        if (mode === "files") { results = pathResults(); return; }
 
         const q = arg.toLowerCase();
         const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay);
@@ -1025,7 +1198,7 @@ ShellRoot {
                            .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
             top.forEach((r, i) => { r.pinned = true; r.sub = ""; if (!i) r.caption = "Most used"; });
             if (top.length && az.length) { az[0].divider = true; az[0].caption = "All apps"; }
-            results = top.concat(az);
+            results = withActions(top.concat(az));
             return;
         }
         let out = [];
@@ -1036,6 +1209,22 @@ ShellRoot {
             if (s <= 0) continue;
             out.push({ title: e.name, sub: e.genericName || e.comment || "", icon: e.icon,
                        entry: e, match: s, rank: s + frecency(e.id) });
+        }
+        // App actions (Firefox "New Private Window", Steam "Library"...): by
+        // name on a clear match, or "app action" ("firefox private").
+        if (q.length >= 3) {
+            const qw = q.split(/\s+/);
+            for (const e of apps) {
+                if (!e.actions.length) continue;
+                const appS = qw.length > 1 ? score(qw[0], e.name) : 0;
+                const rest = qw.slice(1).join(" ");
+                for (const a of e.actions) {
+                    let s = 0;
+                    if (appS >= 55 && rest) { const r = score(rest, a.name); if (r >= 40) s = (appS + r) / 2 + 5; }
+                    else if (qw.length === 1) { const r = score(q, a.name); if (r >= 60) s = 0.75 * r; }
+                    if (s > 0) out.push(Object.assign(actionItem(e, a), { match: s, rank: s + 0.5 * frecency(e.id) }));
+                }
+            }
         }
         // Games rank like apps (a Steam shortcut with the same name wins).
         // Open windows only on a clear match, below the app itself and at
@@ -1057,6 +1246,23 @@ ShellRoot {
             fileRows.sort((a, b) => b.rank - a.rank);
             out = out.concat(fileRows.slice(0, 3));
         }
+        // Any file or folder under ~ by name (the index), from 3 letters, on a
+        // word-start match (a substring from 4). These go below everything
+        // else, at most three, so a file never pushes an app off the top.
+        const indexRows = [];
+        if (q.length >= 3) {
+            const seen = new Set(out.filter(r => r.file).map(r => r.file));
+            for (const f of fileIndex) {
+                if (seen.has(f.path) || !subseq(q, f.nl)) continue;
+                const s = score(q, f.name);
+                if (s < 55 && !(s >= 40 && q.length >= 4)) continue;
+                const it = fileItem({ path: f.path, dir: f.dir, score: 0, t: 0 }, s);
+                it.rank = s - 2 * Math.max(0, f.depth - 2) + (f.dir ? 3 : 0);
+                indexRows.push(it);
+            }
+            indexRows.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
+            indexRows.splice(3);
+        }
         const winRows = [];
         for (const w of wins) {
             const s = Math.max(score(q, w.title), 0.9 * score(q, w.icon));
@@ -1075,9 +1281,13 @@ ShellRoot {
         out.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
         // The window is sized for maxRows rows, calculator row included.
         const calc = isArithmetic(arg);
-        out = out.slice(0, calc ? maxRows - 1 : maxRows);
+        out = out.slice(0, (calc ? maxRows - 1 : maxRows) - indexRows.length);
+        if (indexRows.length) {
+            if (out.length) { indexRows[0].divider = true; indexRows[0].caption = "Files"; }
+            out = out.concat(indexRows);
+        }
         if (calc) out.unshift(calcItem());
-        results = out;
+        results = withActions(out);
     }
 
     function calcItem() {
@@ -1215,6 +1425,7 @@ ShellRoot {
         : mode === "run" ? "kitty"
         : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
         : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
+        : mode === "files" ? (results[0] && results[0].file ? results.length + (results.length === 1 ? " item" : " items") : "Files")
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
     // The selected row's chip says what Enter does, so the footer drops its
@@ -1236,6 +1447,16 @@ ShellRoot {
                                  : results[sel] && results[sel].past ? [["↵", "Run"], ["⇧ ↵", "Edit"]] : [["↵", "Run"]];
         if (mode === "windows") return [["↵", "Switch"]];
         if (mode === "sessions") return [["↵", "Resume"]];
+        if (mode === "files") {
+            const it = results[sel], up = !splitPath(query)[1] && realDir(splitPath(query)[0]) !== "/";
+            const h = [];
+            if (it && it.file) h.push(["Tab", it.dir ? "Into" : "Fill in"]);
+            h.push(["⇧ Tab", "Up"]);
+            if (it && it.file) h.push(it.dir ? ["↵", "Open"] : ["⇧ ↵", "Show in folder"]);
+            return h;
+        }
+        if (results[sel] && results[sel].entry && results[sel].entry.actions.length)
+            return [["↵", "Open"], ["⇧ ↵", expandedApp === results[sel].entry.id ? "Hide actions" : "Actions"]];
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
         if (results[sel] && results[sel].file)
             return results[sel].dir ? [["↵", "Open"], ["Esc", "Close"]] : [["↵", "Open"], ["⇧ ↵", "Show in folder"]];
@@ -1244,6 +1465,14 @@ ShellRoot {
     }
 
     // ---- run ----------------------------------------------------------------
+    // Anything that keeps running (a terminal, a resumed Claude session, a
+    // game, Dolphin) starts through kstart, which gives it its own systemd
+    // unit. Started straight from here it stayed in agent-launcher.service's
+    // cgroup, so restarting the launcher killed it (a resumed Claude Code
+    // session died with every launcher update).
+    function spawn(cmd) {
+        Quickshell.execDetached(["kstart", "--"].concat(cmd));
+    }
     // copyOnly: Shift+Enter (Ask: continue in Claude Code; Run history: edit)
     function activate(i, copyOnly) {
         const it = results[i];
@@ -1252,7 +1481,7 @@ ShellRoot {
             if (!arg) { card.nope(); return; }
             if (copyOnly) {            // Shift+Enter: continue in Claude Code
                 stopAnswer();
-                Quickshell.execDetached([bin + "/agent-launch", arg]);
+                spawn([bin + "/agent-launch", arg]);
                 launchOut(false, true);
             } else if (answer && answerFor === arg && !answering) {
                 Quickshell.execDetached(["wl-copy", "--", answer]);
@@ -1284,21 +1513,30 @@ ShellRoot {
             launchOut(true, true, it.emoji);
             return;
         }
+        if (it.entry && copyOnly) {
+            if (it.entry.actions.length) toggleActions(i);
+            else card.nope();
+            return;
+        }
         if (it.calc) {
             if (!calcOut) { card.nope(); return; }
             Quickshell.execDetached(["wl-copy", "--", calcOut]);
+        } else if (it.action) {
+            // through kstart, like apps, so it gets its own systemd scope
+            spawn(it.action.command);
+            recordLaunch(it.actApp.id);
         } else if (it.entry) {
             // kstart hands the app to KIO, which puts it in its own systemd scope,
             // so restarting this service never takes your apps down with it.
             Quickshell.execDetached(["kstart", "--application", it.entry.id]);
             recordLaunch(it.entry.id);
         } else if (it.file) {
-            Quickshell.execDetached(copyOnly && !it.dir ? ["dolphin", "--select", it.file] : ["kde-open", it.file]);
+            spawn(copyOnly && !it.dir ? ["dolphin", "--select", it.file] : ["kde-open", it.file]);
         } else if (it.window) {
             Quickshell.execDetached(["busctl", "--user", "call", "org.kde.KWin", "/WindowsRunner",
                                      "org.kde.krunner1", "Run", "ss", it.window, ""]);
         } else if (it.cmd) {
-            Quickshell.execDetached(it.cmd);
+            spawn(it.cmd);
             if (it.histKey) {
                 const h = Object.assign({}, history);
                 h[it.histKey] = { n: ((h[it.histKey] || {}).n || 0) + 1, t: Date.now() };
@@ -1827,6 +2065,12 @@ ShellRoot {
                                         if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                         else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
                                         else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
+                                        // Files: Tab in, Shift+Tab (or Backspace right after a slash) up
+                                        else if (root.mode === "files" && ev.key === Qt.Key_Tab && !ev.modifiers) { root.pathInto(); }
+                                        else if (root.mode === "files" && ev.key === Qt.Key_Backtab) { root.pathUp(); }
+                                        else if (root.mode === "files" && ev.key === Qt.Key_Backspace && !ev.modifiers
+                                                 && input.text.endsWith("/") && input.cursorPosition === input.text.length
+                                                 && input.text !== "/" && input.text !== "~/") { root.pathUp(); }
                                         // with the box empty there's no cursor to move: step through the modes
                                         else if ((ev.key === Qt.Key_Left || ev.key === Qt.Key_Right) && !input.text
                                                  && !ev.modifiers && !root.listening && !root.answering) {
@@ -1867,7 +2111,7 @@ ShellRoot {
                                               : root.copied ? "Copied \u2713"
                                               : root.voiceNote ? root.voiceNote
                                               : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", emoji: "Emoji",
-                                                   windows: "Windows", sessions: "Claude Sessions" })[root.mode] || ""
+                                                   windows: "Windows", sessions: "Claude Sessions", files: "Files" })[root.mode] || ""
                                         color: chip.voice ? root.cRec : root.cTint
                                         font.family: root.uiFont
                                         font.pixelSize: 14
@@ -2192,11 +2436,11 @@ ShellRoot {
                                     // the calculator answer gets a big row of its own
                                     readonly property bool hero: !!row.modelData.calc && !!root.calcOut
                                     // pinned most-used apps are compact: smaller icon and title, no subtitle
-                                    readonly property bool compact: !!row.modelData.pinned
+                                    readonly property bool compact: !!row.modelData.pinned || !!row.modelData.child
                                     // matched letters are marked where the title is something that
                                     // was searched for, not the typed text itself (ask, calc, and
                                     // the typed command in Run, flagged `literal`)
-                                    readonly property bool marked: !!root.arg && !row.modelData.literal && !row.modelData.calc
+                                    readonly property bool marked: !!root.hlQuery && !row.modelData.literal && !row.modelData.calc
                                                                    && !row.modelData.claudeAsk && root.mode !== "claude"
                                     readonly property string action: root.enterLabel(row.modelData)
                                     readonly property bool chip: row.current && !!row.action
@@ -2311,7 +2555,7 @@ ShellRoot {
                                     }
                                     Item {
                                         id: iconBox
-                                        x: row.compact ? 20 : 16
+                                        x: row.modelData.child ? 48 : row.compact ? 20 : 16
                                         width: row.compact ? 26 : 34; height: width
                                         anchors.verticalCenter: parent.verticalCenter
                                         // the selected icon pops up a little and wiggles; it leaps when launched
@@ -2357,7 +2601,7 @@ ShellRoot {
                                             width: parent.width
                                             id: titleText
                                             textFormat: row.marked ? Text.StyledText : Text.PlainText
-                                            text: row.marked ? root.markup(row.modelData.title, root.arg.toLowerCase()) : row.modelData.title
+                                            text: row.marked ? root.markup(row.modelData.title, root.hlQuery) : row.modelData.title
                                             color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
                                             font.family: root.uiFont
                                             font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17

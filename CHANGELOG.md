@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.10.0 — 2026-11-15
+- Launcher: **file search** — every file and folder under `~` by name, from
+  3 letters, in a Files section below the other results (up to 3). The list
+  comes from `fd` (hidden, git-ignored, Wine-prefix and game-install paths
+  skipped), read in the background at startup and at most once a minute
+  when the launcher opens; matching is in memory.
+- Launcher: **walk folders** by typing a path (`~/` or `/`): the list is that
+  folder, filtered by what follows the last slash; Tab goes in, Shift+Tab or
+  Backspace after a slash goes up, sliding like a mode switch and selecting
+  the folder you came from. Enter opens, Shift+Enter shows a file in Dolphin.
+- Launcher: **app actions** (New Private Window, Steam Library, Spectacle
+  Capture Region…) searchable as "firefox private" or by name; Shift+Enter
+  on an app lists its actions under it.
+- Launcher: commands, games, resumed Claude sessions and Dolphin now start
+  through `kstart`, in their own systemd unit. Started directly they stayed
+  in agent-launcher.service's cgroup, so restarting the launcher (every
+  install) killed them, including a Claude Code session resumed from `c`.
+
 ## 2.9.0 — 2026-11-15
 - Launcher: a Lock button joins Sleep / Shut down / Restart in the footer
   (first in the row, locks at once via `loginctl lock-session`).
