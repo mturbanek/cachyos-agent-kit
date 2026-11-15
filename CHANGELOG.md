@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0 — 2026-11-15
+- Launcher: the card is a parallelogram leaning like `/` (`slant` near the
+  top of `shell.qml`; 0 gives back the rectangle). Background, glow, rotating
+  border and selection highlight follow the lean, and rows step left down
+  it. The frosted blur is a stack of thin strips, because Quickshell regions
+  are rectangles only.
+- Launcher: `Left`/`Right` mode switches are sliding doors. The old mode is
+  snapshotted and slides out while the new one slides in from the arrow's
+  side, clipped to the card, with a bright seam on the leading edge (420 ms;
+  instant when Plasma animations are off).
+
 ## 2.3.2 — 2026-11-13
 - Voice: new `voxtype-watchdog` (user timer, every minute) restarts Voxtype
   when it is stuck in an audio-stream error loop. After a wake with the TV

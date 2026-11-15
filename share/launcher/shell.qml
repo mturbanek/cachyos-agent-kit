@@ -28,6 +28,7 @@
 // Run by agent-launcher.service. Launch counts: ~/.local/state/agent-kit/launcher-history.json
 
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
@@ -87,6 +88,35 @@ ShellRoot {
                                  : mode === "emoji" ? "#F5C542"
                                  : mode === "windows" ? "#8AA4FF"
                                  : mode === "sessions" ? "#C08457" : cAccent
+    // ---- shape: the card is a parallelogram leaning like "/" ------------------
+    // slant = horizontal shift per pixel of height (0.1 ≈ 5.7°); 0 = a plain
+    // rectangle. The search row sits square on the axis (slantRef: its centre
+    // in card coordinates); everything below steps left along the lean.
+    readonly property real slant: 0.1
+    readonly property real slantRef: 39
+    // SVG path of a parallelogram with rounded corners: top edge from (xl, t),
+    // `w` wide, `h` tall, the bottom edge shifted left by k*h.
+    function paraPath(xl, t, w, h, k, r) {
+        const d = k * h;
+        const P = [[xl, t], [xl + w, t], [xl + w - d, t + h], [xl - d, t + h]];
+        r = Math.max(0, Math.min(r, h / 2, w / 2));
+        const toward = (a, b) => {
+            const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+            return [a[0] + dx / len * r, a[1] + dy / len * r];
+        };
+        let s = "";
+        for (let i = 0; i < 4; i++) {
+            const cur = P[i], a = toward(cur, P[(i + 3) % 4]), b = toward(cur, P[(i + 1) % 4]);
+            s += (i ? " L " : "M ") + a[0] + " " + a[1] + " Q " + cur[0] + " " + cur[1] + " " + b[0] + " " + b[1];
+        }
+        return s + " Z";
+    }
+    // the same parallelogram moved in by `dd` on every side (negative: out)
+    function paraInset(xl, t, w, h, k, r, dd) {
+        const s = Math.sqrt(1 + k * k);
+        return paraPath(xl - k * dd + dd * s, t + dd, w - 2 * dd * s, h - 2 * dd, k, r - dd);
+    }
+
     property color cTint: cMode                 // cMode, cross-faded
     Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
@@ -260,10 +290,36 @@ ShellRoot {
     readonly property var prefixes: ["?", "=", ">", ":", "v ", "w ", "c "]
     // Left/Right in an empty box step through the modes in this order.
     readonly property var modeCycle: ["", "w ", "c ", "?", "=", ">", "v ", ":"]
+    // Sliding doors: the card's content is snapshotted, the mode switches
+    // underneath, then the snapshot slides out one side while the live new
+    // mode slides in from the other, both clipped to the card's outline.
     function cycleMode(step) {
+        if (!motion || !shown) { applyCycle(step); return; }
+        // a press mid-slide lands the pending mode at once, then slides on from there
+        if (doorWait.running) { doorWait.stop(); applyCycle(doorStep); }
+        doorAnim.stop();
+        doorStep = step;
+        snap.width = pane.width;
+        snap.height = pane.height;
+        snap.scheduleUpdate();
+        doorWait.restart();     // let the snapshot render before the content changes
+    }
+    function applyCycle(step) {
         const n = modeCycle.length;
         const i = Math.max(0, modeCycle.indexOf(prefix));
         setQuery(modeCycle[(i + step + n) % n]);
+    }
+    property int doorStep: 1
+    property real doorT: 0      // 0 old mode in place .. 1 new mode in place
+    readonly property bool doorOpen: doorAnim.running
+    FrameAnimation {
+        id: doorWait
+        onTriggered: if (currentFrame >= 2) { stop(); root.applyCycle(root.doorStep); doorAnim.restart(); }
+    }
+    NumberAnimation {
+        id: doorAnim
+        target: root; property: "doorT"; from: 0; to: 1
+        duration: 420; easing.type: Easing.OutQuart
     }
     property string prefix: ""
     function splitPrefix(q) {
@@ -1112,7 +1168,28 @@ ShellRoot {
         WlrLayershell.layer: root.shown || card.opacity > 0 ? WlrLayer.Overlay : WlrLayer.Background
         WlrLayershell.namespace: "agent-launcher"
         // Frosted glass: the compositor blurs whatever is behind the card.
-        BackgroundEffect.blurRegion: Region { item: card.opacity > 0.6 ? box : null; radius: box.radius }
+        // Regions are only rectangles, so the slanted card is blurred as a stack
+        // of thin strips, each shifted along the lean (corners rounded too).
+        BackgroundEffect.blurRegion: Region { regions: blurStrips.instances }
+        Variants {
+            id: blurStrips
+            model: Array.from({ length: 200 }, (_, i) => i)
+            Region {
+                required property var modelData
+                readonly property real h: box.height
+                readonly property int step: Math.max(3, Math.ceil(h / 200))
+                readonly property real sy: modelData * step
+                readonly property real mid: Math.min(sy + step / 2, h)
+                readonly property real r: box.radius
+                readonly property real corner: mid < r ? r - Math.sqrt(r * r - (r - mid) * (r - mid))
+                                             : mid > h - r ? r - Math.sqrt(r * r - (mid - h + r) * (mid - h + r)) : 0
+                readonly property bool on: card.opacity > 0.6 && sy < h
+                x: Math.round(card.x + box.leanAt(mid) + corner)
+                y: Math.round(card.y + sy)
+                width: on ? Math.round(box.width - 2 * corner) : 0
+                height: on ? Math.min(step, Math.ceil(h - sy)) : 0
+            }
+        }
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         MouseArea {
@@ -1126,7 +1203,8 @@ ShellRoot {
             id: card
             width: 720
             height: box.height
-            x: Math.round((win.width - width) / 2) + shake
+            // nudged right so a typical tall card (the A–Z list) looks centred
+            x: Math.round((win.width - width) / 2 + root.slant * 260) + shake
             readonly property real y0: Math.round(win.height * 0.2)
             transformOrigin: Item.Top
 
@@ -1181,15 +1259,17 @@ ShellRoot {
             // soft shadow + glow in the mode's color
             Repeater {
                 model: 4
-                Rectangle {
+                Shape {
                     required property int index
                     anchors.fill: box
-                    anchors.margins: -(index + 1) * 3
-                    radius: box.radius + (index + 1) * 3
-                    color: "transparent"
-                    border.width: 3
-                    border.color: root.tint(root.cTint, (ring.active ? 0.16 : 0.10) + root.micLevel * 0.22
-                                                        - index * (ring.active ? 0.035 : 0.022))
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeWidth: 3
+                        strokeColor: root.tint(root.cTint, (ring.active ? 0.16 : 0.10) + root.micLevel * 0.22
+                                                           - index * (ring.active ? 0.035 : 0.022))
+                        PathSvg { path: box.outline(-((index + 1) * 3 - 1.5)) }
+                    }
                 }
             }
 
@@ -1198,10 +1278,26 @@ ShellRoot {
                 width: parent.width
                 height: col.height + 20
                 radius: 20
-                color: root.cBase
+                color: "transparent"
+                // horizontal shift that keeps something centred at card height y on the lean
+                function leanAt(y) { return -root.slant * (y - root.slantRef); }
+                // the card's outline, moved in by dd (negative: out)
+                function outline(dd) {
+                    return root.paraInset(root.slant * root.slantRef, 0, width, height, root.slant, radius, dd);
+                }
+                Shape {
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: root.cBase
+                        strokeWidth: 1
+                        strokeColor: root.tint(root.cTint, 0.12)
+                        PathSvg { path: box.outline(0.5) }
+                    }
+                }
                 // glass sheen: a faint light along the top edge
                 Rectangle {
-                    x: 24; width: parent.width - 48; y: 1; height: 1
+                    x: 24 + root.slant * root.slantRef; width: parent.width - 48; y: 1; height: 1
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
                         GradientStop { position: 0; color: "transparent" }
@@ -1209,742 +1305,838 @@ ShellRoot {
                         GradientStop { position: 1; color: "transparent" }
                     }
                 }
-                border.width: 1
-                border.color: root.tint(root.cTint, 0.12)
-
                 // swallow clicks on the card's padding so they don't reach `outside`
-                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+                // (widened to take in the lower-left of the lean)
+                MouseArea {
+                    x: -root.slant * parent.height; y: 0
+                    width: parent.width - x; height: parent.height
+                    acceptedButtons: Qt.AllButtons
+                }
 
-                Column {
-                    id: col
-                    x: 10; y: 10
-                    width: parent.width - 20
-                    spacing: 6
-
-                    // search row
-                    Item {
-                        width: parent.width
-                        height: 58
-                        Text {
-                            id: glyph
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: 14
-                            // Claude mode draws its own robot (below) so it can blink and glance
-                            // Emoji mode holds up the emoji you're on, and hops to each new one
-                            readonly property string pick: root.mode === "emoji" && root.results[root.sel]
-                                                           ? root.results[root.sel].emoji || "" : ""
-                            text: root.mode === "claude" ? "" : root.mode === "calc" ? "\u{F00EC}"
-                                  : root.mode === "run" ? "\u{F018D}" : root.mode === "clip" ? "\u{F0A38}"
-                                  : root.mode === "emoji" ? (pick || "\u{F01F5}") : "\u{F0349}"
-                            width: 26
-                            height: 26
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            color: root.cTint
-                            font.family: pick ? root.emojiFont : root.glyphFont
-                            font.pixelSize: pick ? 26 : 24
-                            anchors.verticalCenterOffset: bob
-                            onPickChanged: if (pick && root.shown && root.motion && !spin.running) hop.restart()
-
-                            property real bob: 0
-
-                            // the robot: antenna, ears, head, eyes with lids, little mouth
-                            Item {
-                                id: robot
-                                visible: root.mode === "claude"
-                                anchors.centerIn: parent
-                                anchors.verticalCenterOffset: 1
-                                width: 24; height: 24
-                                scale: 1.3                // a size up from the other mode icons
-                                property real lid: 0      // 0 open .. 1 shut
-                                property real look: 0     // eyes glance: -1 left .. 1 right
-                                property real talk: 0     // mouth: 0 closed .. 1 open
-                                readonly property bool thinking: root.answering && !root.answer
-                                readonly property bool talking: root.answering && !!root.answer
-                                Behavior on look { enabled: root.motion; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-                                readonly property color ink: "#14161a"
-                                Rectangle { x: 11; y: 1; width: 2; height: 5; color: root.cTint }
-                                Rectangle {
-                                    id: antennaBall
-                                    x: 9.5; y: -1.5; width: 5; height: 5; radius: 2.5
-                                    color: Qt.lighter(root.cTint, 1.25)
-                                }
-                                Rectangle { x: 0; y: 10; width: 2.5; height: 7; radius: 1; color: root.cTint }
-                                Rectangle { x: 21.5; y: 10; width: 2.5; height: 7; radius: 1; color: root.cTint }
-                                Rectangle {
-                                    x: 2; y: 5.5; width: 20; height: 16; radius: 5
-                                    color: root.cTint
-                                    Repeater {
-                                        model: 2
-                                        Rectangle {
-                                            required property int index
-                                            readonly property real open: 6
-                                            width: 4.5
-                                            height: Math.max(1.2, open * (1 - robot.lid))
-                                            radius: Math.min(2.25, height / 2)
-                                            x: (index ? 11.5 : 4) + robot.look * 1.2
-                                            y: 4 + (open - height) / 2
-                                            color: robot.ink
-                                        }
-                                    }
-                                    Rectangle {
-                                        x: 7; width: 6; radius: 0.8; color: robot.ink
-                                        height: 1.6 + robot.talk * 2.6
-                                        y: 12 - robot.talk * 1.2
-                                    }
-                                }
-                            }
-                            Connections {
-                                target: root
-                                function onQueryChanged() {
-                                    if (root.shown && root.motion && !spin.running) hop.restart();
-                                    if (root.mode === "claude") robot.look = 1;   // peeks at what you're typing
-                                }
-                                function onModeChanged() { if (root.shown && root.motion) { hop.stop(); spin.restart(); } }
-                            }
-                            SequentialAnimation {
-                                id: hop
-                                NumberAnimation { target: glyph; property: "scale"; to: 1.22; duration: 55; easing.type: Easing.OutQuad }
-                                NumberAnimation { target: glyph; property: "scale"; to: 1; duration: 230; easing.type: Easing.OutBack; easing.overshoot: 3 }
-                            }
-                            ParallelAnimation {
-                                id: spin
-                                RotationAnimation { target: glyph; from: -200; to: 0; duration: 380; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
-                                SequentialAnimation {
-                                    NumberAnimation { target: glyph; property: "scale"; from: 0.4; to: 1.25; duration: 200; easing.type: Easing.OutQuad }
-                                    NumberAnimation { target: glyph; property: "scale"; to: 1; duration: 180; easing.type: Easing.OutBack; easing.overshoot: 2.5 }
-                                }
-                            }
-                            SequentialAnimation {
-                                id: glyphTilt
-                                NumberAnimation { target: glyph; property: "rotation"; to: -18; duration: 60 }
-                                NumberAnimation { target: glyph; property: "rotation"; to: 14; duration: 90 }
-                                NumberAnimation { target: glyph; property: "rotation"; to: 0; duration: 160; easing.type: Easing.OutBack }
-                            }
-                            // Claude (and listening): a gentle bob, and the robot blinks now and then
-                            SequentialAnimation on bob {
-                                running: ring.active && root.shown && root.motion
-                                loops: Animation.Infinite
-                                onRunningChanged: if (!running) glyph.bob = 0
-                                NumberAnimation { to: -2.5; duration: 700; easing.type: Easing.InOutSine }
-                                NumberAnimation { to: 1.5; duration: 700; easing.type: Easing.InOutSine }
-                            }
-                            // Thinking: eyes dart side to side and the antenna pulses.
-                            Timer {
-                                running: robot.thinking && root.motion
-                                repeat: true
-                                interval: 260
-                                onTriggered: robot.look = robot.look > 0 ? -1 : 1
-                                onRunningChanged: if (!running) robot.look = 0
-                            }
-                            SequentialAnimation {
-                                running: robot.thinking && root.motion
-                                loops: Animation.Infinite
-                                onRunningChanged: if (!running) antennaBall.scale = 1
-                                NumberAnimation { target: antennaBall; property: "scale"; to: 1.7; duration: 300; easing.type: Easing.OutQuad }
-                                NumberAnimation { target: antennaBall; property: "scale"; to: 1; duration: 300; easing.type: Easing.InQuad }
-                            }
-                            // Talking while the answer streams in.
-                            SequentialAnimation {
-                                running: robot.talking && root.motion
-                                loops: Animation.Infinite
-                                onRunningChanged: if (!running) robot.talk = 0
-                                NumberAnimation { target: robot; property: "talk"; to: 1; duration: 90 }
-                                NumberAnimation { target: robot; property: "talk"; to: 0.2; duration: 110 }
-                                NumberAnimation { target: robot; property: "talk"; to: 0.8; duration: 80 }
-                                NumberAnimation { target: robot; property: "talk"; to: 0; duration: 120 }
-                            }
-                            Timer {
-                                running: root.mode === "claude" && root.shown && root.motion && !root.answering
-                                repeat: true
-                                interval: 2600
-                                onTriggered: {
-                                    interval = 1800 + Math.random() * 2600;
-                                    const r = Math.random();
-                                    if (r < 0.2) doubleBlink.restart();
-                                    else if (r < 0.45) robot.look = robot.look ? 0 : (Math.random() < 0.5 ? -1 : 1);
-                                    else blinkAnim.restart();
-                                }
-                            }
-                            SequentialAnimation {
-                                id: blinkAnim
-                                NumberAnimation { target: robot; property: "lid"; to: 1; duration: 70; easing.type: Easing.InQuad }
-                                NumberAnimation { target: robot; property: "lid"; to: 0; duration: 120; easing.type: Easing.OutQuad }
-                            }
-                            SequentialAnimation {
-                                id: doubleBlink
-                                NumberAnimation { target: robot; property: "lid"; to: 1; duration: 60 }
-                                NumberAnimation { target: robot; property: "lid"; to: 0; duration: 90 }
-                                PauseAnimation { duration: 90 }
-                                NumberAnimation { target: robot; property: "lid"; to: 1; duration: 60 }
-                                NumberAnimation { target: robot; property: "lid"; to: 0; duration: 110 }
-                            }
-                        }
-                        TextInput {
-                            id: input
-                            anchors { left: glyph.right; leftMargin: 14; right: chip.left; rightMargin: 8
-                                      verticalCenter: parent.verticalCenter }
-                            onTextEdited: root.edited(text)
-                            color: root.cFg
-                            selectionColor: root.cTint
-                            cursorDelegate: Rectangle {
-                                width: 2; radius: 1
-                                color: root.cTint
-                                SequentialAnimation on opacity {
-                                    running: root.shown && root.motion
-                                    loops: Animation.Infinite
-                                    PauseAnimation { duration: 500 }
-                                    NumberAnimation { to: 0.15; duration: 220; easing.type: Easing.InOutSine }
-                                    NumberAnimation { to: 1; duration: 220; easing.type: Easing.InOutSine }
-                                }
-                            }
-                            font.family: root.uiFont
-                            font.pixelSize: 24
-                            font.letterSpacing: -0.2
-                            font.features: { "tnum": 1 }
-                            focus: true
-                            clip: true
-                            Connections {
-                                target: root
-                                function onShownChanged() {
-                                    if (root.shown) { input.forceActiveFocus(); input.cursorPosition = input.text.length; }
-                                }
-                            }
-                            Text {
-                                id: hint
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: !input.text
-                                text: root.listening
-                                      ? (root.voxState === "recording" ? "I'm all ears…   Alt+Z to stop, Esc to cancel" : "Thinking about what you said…")
-                                      : root.modePlaceholder || root.greeting
-                                Connections {
-                                    target: root
-                                    function onShownChanged() { if (root.shown && root.motion) hintIn.restart(); }
-                                }
-                                ParallelAnimation {
-                                    id: hintIn
-                                    NumberAnimation { target: hint; property: "opacity"; from: 0; to: 1; duration: 260; easing.type: Easing.OutCubic }
-                                    NumberAnimation { target: hint; property: "x"; from: 14; to: 0; duration: 340; easing.type: Easing.OutBack; easing.overshoot: 2 }
-                                }
-                                color: root.cMuted
-                                font.family: root.uiFont
-                                font.pixelSize: 19
-                            }
-                            Keys.onPressed: (ev) => {
-                                const n = root.results.length;
-                                const ctrl = ev.modifiers & Qt.ControlModifier;
-                                if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
-                                else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
-                                else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
-                                // with the box empty there's no cursor to move: step through the modes
-                                else if ((ev.key === Qt.Key_Left || ev.key === Qt.Key_Right) && !input.text
-                                         && !ev.modifiers && !root.listening && !root.answering) {
-                                    root.cycleMode(ev.key === Qt.Key_Right ? 1 : -1);
-                                }
-                                else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
-                                else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
-                                    if (n) root.sel = (root.sel + 1) % n;
-                                } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab || (ctrl && (ev.key === Qt.Key_K || ev.key === Qt.Key_P))) {
-                                    if (n) root.sel = (root.sel - 1 + n) % n;
-                                } else if (ev.key === Qt.Key_PageDown) {
-                                    if (n) root.sel = Math.min(n - 1, root.sel + root.maxRows - 1);
-                                } else if (ev.key === Qt.Key_PageUp) {
-                                    if (n) root.sel = Math.max(0, root.sel - root.maxRows + 1);
-                                } else return;
-                                ev.accepted = true;
-                            }
-                        }
-                        Rectangle {
-                            id: chip
-                            readonly property bool voice: root.listening || !!root.voiceNote
-                            anchors { right: mic.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                            visible: voice || root.copied || root.mode !== "apps"
-                            width: visible ? chipText.implicitWidth + 22 : 0
-                            height: 28
-                            radius: 14
-                            color: chip.voice ? root.tint(root.cRec, 0.22) : root.tint(root.cTint, 0.22)
-                            // pops in when a mode starts
-                            scale: visible ? 1 : 0.6
-                            Behavior on scale {
-                                enabled: root.motion
-                                NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
-                            }
-                            Text {
-                                id: chipText
-                                anchors.centerIn: parent
-                                text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
-                                      : root.copied ? "Copied \u2713"
-                                      : root.voiceNote ? root.voiceNote
-                                      : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji",
-                                           windows: "Windows", sessions: "Claude Sessions" })[root.mode] || ""
-                                color: chip.voice ? root.cRec : root.cTint
-                                font.family: root.uiFont
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
-                            }
-                        }
-                        // mic: click or Alt+Z; breathes red while recording
-                        Rectangle {
-                            id: mic
-                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                            visible: root.hasVoice
-                            width: visible ? 34 : 0
-                            height: 34
-                            radius: 17
-                            color: root.listening ? root.tint(root.cRec, 0.25)
-                                   : micArea.containsMouse ? root.tint(root.cFg, 0.08) : "transparent"
-                            // level bars replace the mic while you speak
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 3
-                                visible: root.listening && root.voxState === "recording" && root.motion
-                                Repeater {
-                                    model: 5
-                                    Rectangle {
-                                        required property int index
-                                        readonly property real shape: [0.55, 0.85, 1, 0.8, 0.5][index]
-                                        width: 3; radius: 1.5
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        height: 4 + 18 * Math.min(1, root.micLevel * shape * (0.8 + 0.4 * Math.random()))
-                                        color: root.cRec
-                                        Behavior on height { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
-                                    }
-                                }
-                            }
-                            Text {
-                                id: micGlyph
-                                visible: !(root.listening && root.voxState === "recording" && root.motion)
-                                anchors.centerIn: parent
-                                text: root.listening && root.voxState !== "recording" ? "\u{F051F}" : "\u{F036C}"
-                                color: root.listening ? root.cRec : root.cMuted
-                                font.family: root.glyphFont
-                                font.pixelSize: 20
-                                SequentialAnimation on opacity {
-                                    running: root.listening && root.voxState === "recording"
-                                    loops: Animation.Infinite
-                                    onRunningChanged: if (!running) micGlyph.opacity = 1
-                                    NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
-                                    NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
-                                }
-                            }
-                            MouseArea {
-                                id: micArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: { root.toggleVoice(); input.forceActiveFocus(); }
-                            }
+                // Sliding doors (see cycleMode): `pane` holds the live content and
+                // `snap` a snapshot of the mode being left; while they slide the
+                // stage is masked to the card's outline. It reaches `pad` past the
+                // card on each side so rows leaning left aren't cut off.
+                Item {
+                    id: stage
+                    readonly property real pad: Math.ceil(root.slant * 800)
+                    // card's left edge at the top, in stage coordinates
+                    readonly property real edge0: pad + root.slant * root.slantRef
+                    x: -pad
+                    width: box.width + 2 * pad
+                    height: box.height
+                    layer.enabled: root.doorOpen
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: doorMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
+                    }
+                    Shape {
+                        id: doorMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: true
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            fillColor: "white"
+                            strokeColor: "transparent"
+                            PathSvg { path: root.paraInset(stage.edge0, 0, box.width, box.height, root.slant, box.radius, 1) }
                         }
                     }
-
-                    Rectangle {
-                        width: parent.width; height: 1
-                        visible: (list.visible && list.count > 0) || shrug.visible || answerPanel.visible
-                        color: root.tint(root.cFg, 0.08)
-                    }
-
-                    // Ask Claude: the answer streams in here
                     Item {
-                        id: answerPanel
+                        id: pane
                         width: parent.width
-                        visible: root.answerShown
-                        clip: true
-                        height: !visible ? 0 : skeleton.visible ? 78
-                              : errLine.visible ? 46 : Math.min(answerCol.height, 340) + 24
-                        Behavior on height { enabled: root.motion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-                        // waiting for the first words: shimmering placeholder lines
+                        height: parent.height
+                        x: root.doorOpen ? root.doorStep * box.width * (1 - root.doorT) : 0
                         Column {
-                            id: skeleton
-                            visible: root.answering && !root.answer
-                            x: 18; y: 16
-                            spacing: 11
-                            Repeater {
-                                model: [0.9, 0.74, 0.48]
-                                Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    width: (answerPanel.width - 36) * modelData
-                                    height: 11; radius: 5.5
-                                    color: root.tint(root.cFg, 0.07)
-                                    clip: true
-                                    Rectangle {
-                                        width: 140; height: parent.height
-                                        gradient: Gradient {
-                                            orientation: Gradient.Horizontal
-                                            GradientStop { position: 0; color: "transparent" }
-                                            GradientStop { position: 0.5; color: root.tint(root.cTint, 0.38) }
-                                            GradientStop { position: 1; color: "transparent" }
-                                        }
-                                        NumberAnimation on x {
-                                            running: skeleton.visible && root.motion
-                                            loops: Animation.Infinite
-                                            from: -140 - index * 60; to: answerPanel.width
-                                            duration: 1100
-                                            easing.type: Easing.InOutSine
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            id: col
+                            x: 10 + stage.pad; y: 10
+                            width: box.width - 20
+                            spacing: 6
 
-                        Row {
-                            id: errLine
-                            visible: !!root.answerErr && !root.answer
-                            x: 18; anchors.verticalCenter: parent.verticalCenter
-                            spacing: 10
-                            Text { text: "\u{F0028}"; color: root.cMuted; font.family: root.glyphFont; font.pixelSize: 18 }
-                            Text { text: root.answerErr; color: root.cMuted; font.family: root.uiFont; font.pixelSize: 15 }
-                        }
+                            // search row
+                            Item {
+                                width: parent.width
+                                height: 58
+                                Text {
+                                    id: glyph
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: 14
+                                    // Claude mode draws its own robot (below) so it can blink and glance
+                                    // Emoji mode holds up the emoji you're on, and hops to each new one
+                                    readonly property string pick: root.mode === "emoji" && root.results[root.sel]
+                                                                   ? root.results[root.sel].emoji || "" : ""
+                                    text: root.mode === "claude" ? "" : root.mode === "calc" ? "\u{F00EC}"
+                                          : root.mode === "run" ? "\u{F018D}" : root.mode === "clip" ? "\u{F0A38}"
+                                          : root.mode === "emoji" ? (pick || "\u{F01F5}") : "\u{F0349}"
+                                    width: 26
+                                    height: 26
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    color: root.cTint
+                                    font.family: pick ? root.emojiFont : root.glyphFont
+                                    font.pixelSize: pick ? 26 : 24
+                                    anchors.verticalCenterOffset: bob
+                                    onPickChanged: if (pick && root.shown && root.motion && !spin.running) hop.restart()
 
-                        Flickable {
-                            id: answerFlick
-                            visible: !!root.answer
-                            x: 20; y: 12
-                            width: parent.width - 40
-                            height: Math.min(answerCol.height, 340)
-                            contentHeight: answerCol.height
-                            clip: true
-                            boundsBehavior: Flickable.StopAtBounds
-                            interactive: contentHeight > height
-                            Column {
-                                id: answerCol
-                                width: answerFlick.width
-                                spacing: 6
-                                TextEdit {
-                                    id: answerText
-                                    width: parent.width
-                                    readOnly: true
-                                    selectByMouse: true
-                                    wrapMode: TextEdit.Wrap
-                                    textFormat: TextEdit.MarkdownText
-                                    text: root.answer
-                                    color: root.cFg
-                                    selectionColor: root.cTint
-                                    font.family: root.uiFont
-                                    font.pixelSize: 16
-                                    onLinkActivated: (link) => Qt.openUrlExternally(link)
-                                    // follow the text as it streams in
-                                    onTextChanged: if (root.answering) Qt.callLater(() => answerFlick.contentY =
-                                        Math.max(0, answerFlick.contentHeight - answerFlick.height))
-                                }
-                                // typing dots while more is coming
-                                Row {
-                                    visible: root.answering
-                                    spacing: 5
-                                    height: visible ? 10 : 0
-                                    Repeater {
-                                        model: 3
+                                    property real bob: 0
+
+                                    // the robot: antenna, ears, head, eyes with lids, little mouth
+                                    Item {
+                                        id: robot
+                                        visible: root.mode === "claude"
+                                        anchors.centerIn: parent
+                                        anchors.verticalCenterOffset: 1
+                                        width: 24; height: 24
+                                        scale: 1.3                // a size up from the other mode icons
+                                        property real lid: 0      // 0 open .. 1 shut
+                                        property real look: 0     // eyes glance: -1 left .. 1 right
+                                        property real talk: 0     // mouth: 0 closed .. 1 open
+                                        readonly property bool thinking: root.answering && !root.answer
+                                        readonly property bool talking: root.answering && !!root.answer
+                                        Behavior on look { enabled: root.motion; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                        readonly property color ink: "#14161a"
+                                        Rectangle { x: 11; y: 1; width: 2; height: 5; color: root.cTint }
                                         Rectangle {
-                                            required property int index
-                                            width: 6; height: 6; radius: 3
+                                            id: antennaBall
+                                            x: 9.5; y: -1.5; width: 5; height: 5; radius: 2.5
+                                            color: Qt.lighter(root.cTint, 1.25)
+                                        }
+                                        Rectangle { x: 0; y: 10; width: 2.5; height: 7; radius: 1; color: root.cTint }
+                                        Rectangle { x: 21.5; y: 10; width: 2.5; height: 7; radius: 1; color: root.cTint }
+                                        Rectangle {
+                                            x: 2; y: 5.5; width: 20; height: 16; radius: 5
                                             color: root.cTint
-                                            SequentialAnimation on opacity {
-                                                running: root.answering && root.motion
-                                                loops: Animation.Infinite
-                                                PauseAnimation { duration: index * 140 }
-                                                NumberAnimation { to: 0.2; duration: 280 }
-                                                NumberAnimation { to: 1; duration: 280 }
-                                                PauseAnimation { duration: (2 - index) * 140 }
+                                            Repeater {
+                                                model: 2
+                                                Rectangle {
+                                                    required property int index
+                                                    readonly property real open: 6
+                                                    width: 4.5
+                                                    height: Math.max(1.2, open * (1 - robot.lid))
+                                                    radius: Math.min(2.25, height / 2)
+                                                    x: (index ? 11.5 : 4) + robot.look * 1.2
+                                                    y: 4 + (open - height) / 2
+                                                    color: robot.ink
+                                                }
+                                            }
+                                            Rectangle {
+                                                x: 7; width: 6; radius: 0.8; color: robot.ink
+                                                height: 1.6 + robot.talk * 2.6
+                                                y: 12 - robot.talk * 1.2
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    // nothing matched
-                    Item {
-                        id: shrug
-                        width: parent.width
-                        height: visible ? 56 : 0
-                        visible: root.mode === "apps" && !!root.arg && root.results.length === 0
-                        onVisibleChanged: if (visible && root.motion) shrugIn.restart()
-                        Row {
-                            id: shrugRow
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: 18
-                            spacing: 14
-                            transform: Translate { id: shrugShift }
-                            Text {
-                                text: "\u00AF\\_(\u30C4)_/\u00AF"
-                                color: root.cTint
-                                font.pixelSize: 18
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Nothing by that name.  Start with  ?  and Claude can have a go."
-                                color: root.cMuted
-                                font.family: root.uiFont
-                                font.pixelSize: 15
-                            }
-                        }
-                        ParallelAnimation {
-                            id: shrugIn
-                            NumberAnimation { target: shrugRow; property: "opacity"; from: 0; to: 1; duration: 200 }
-                            NumberAnimation { target: shrugShift; property: "y"; from: 8; to: 0; duration: 260; easing.type: Easing.OutBack; easing.overshoot: 2 }
-                        }
-                    }
-
-                    ListView {
-                        id: list
-                        width: parent.width
-                        visible: !root.answerShown
-                        // at most maxRows rows tall; longer lists (all apps A–Z) scroll
-                        height: visible ? Math.min(contentHeight, root.maxRows * 56) : 0
-                        interactive: contentHeight > height
-                        boundsBehavior: Flickable.StopAtBounds
-                        clip: true
-                        model: root.results
-                        currentIndex: root.sel
-                        // keep the selected row in view when the keys move it
-                        Connections {
-                            target: root
-                            function onSelChanged() { list.positionViewAtIndex(root.sel, ListView.Contain); }
-                            function onResultsChanged() { list.positionViewAtBeginning(); }
-                        }
-                        // The highlight is moved by hand so it can overshoot a little.
-                        highlightFollowsCurrentItem: false
-                        highlight: Rectangle {
-                            width: list.width
-                            height: list.currentItem ? list.currentItem.height : 56
-                            y: list.currentItem ? list.currentItem.y : 0
-                            radius: 12
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0; color: root.tint(root.cTint, 0.26) }
-                                GradientStop { position: 1; color: root.tint(root.cTint, 0.07) }
-                            }
-                            border.width: 1
-                            border.color: root.tint(root.cTint, 0.18)
-                            Behavior on y {
-                                enabled: root.motion
-                                NumberAnimation { duration: 190; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
-                            }
-                            Rectangle {
-                                width: 3; height: 24; radius: 2
-                                x: 4; anchors.verticalCenter: parent.verticalCenter
-                                color: root.cTint
-                            }
-                        }
-                        Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-
-                        delegate: Item {
-                            id: row
-                            required property var modelData
-                            required property int index
-                            readonly property bool current: index === root.sel
-                            onCurrentChanged: if (current && root.shown && root.motion) wiggle.restart()
-                            SequentialAnimation {
-                                id: wiggle
-                                NumberAnimation { target: iconBox; property: "rotation"; to: -9; duration: 70; easing.type: Easing.OutQuad }
-                                NumberAnimation { target: iconBox; property: "rotation"; to: 6; duration: 90; easing.type: Easing.InOutQuad }
-                                NumberAnimation { target: iconBox; property: "rotation"; to: 0; duration: 140; easing.type: Easing.OutBack }
-                            }
-                            width: list.width
-                            // the calculator answer gets a big row of its own
-                            readonly property bool hero: !!row.modelData.calc && !!root.calcOut
-                            // pinned most-used apps are compact: smaller icon and title, no subtitle
-                            readonly property bool compact: !!row.modelData.pinned
-                            height: hero ? 86 : compact ? 42 : 56
-
-                            // rows cascade in: a quick fade and slide, a little later each
-                            opacity: root.motion ? 0 : 1
-                            transform: Translate { id: rowShift; x: root.motion ? 10 : 0 }
-                            // only the first screenful cascades; rows scrolled into view just appear
-                            Component.onCompleted: {
-                                if (root.motion && row.index < root.maxRows && list.contentY < 1) cascade.start();
-                                else { row.opacity = 1; rowShift.x = 0; }
-                            }
-                            ParallelAnimation {
-                                id: cascade
-                                SequentialAnimation {
-                                    PauseAnimation { duration: Math.min(row.index, 7) * 18 }
-                                    NumberAnimation { target: row; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
-                                }
-                                SequentialAnimation {
-                                    PauseAnimation { duration: Math.min(row.index, 7) * 18 }
-                                    NumberAnimation { target: rowShift; property: "x"; to: 0; duration: 200; easing.type: Easing.OutCubic }
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onEntered: root.sel = row.index
-                                onClicked: root.activate(row.index)
-                            }
-                            // divider between the pinned most-used apps and A–Z
-                            Rectangle {
-                                visible: !!row.modelData.divider
-                                x: 16; width: parent.width - 32; height: 1
-                                color: root.tint(root.cFg, 0.16)
-                            }
-                            // "Most used" / "All apps", small and muted at the right of a section's first row
-                            Text {
-                                visible: !!row.modelData.caption
-                                anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
-                                text: (row.modelData.caption || "").toUpperCase()
-                                color: root.cMuted
-                                opacity: 0.75
-                                font.family: root.uiFont
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                                font.letterSpacing: 1.2
-                            }
-                            Item {
-                                id: iconBox
-                                x: row.compact ? 20 : 16
-                                width: row.compact ? 26 : 34; height: width
-                                anchors.verticalCenter: parent.verticalCenter
-                                // the selected icon pops up a little and wiggles; it leaps when launched
-                                scale: row.current ? (root.launched ? 1.45 : 1.14) : 1
-                                Behavior on scale {
-                                    enabled: root.motion
-                                    NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.4 }
-                                }
-                                Text {
-                                    anchors.centerIn: parent
-                                    visible: !!row.modelData.emoji
-                                    text: row.modelData.emoji || ""
-                                    font.family: root.emojiFont
-                                    font.pixelSize: 26
-                                }
-                                IconImage {
-                                    anchors.fill: parent
-                                    visible: !!row.modelData.icon
-                                    source: !row.modelData.icon ? ""
-                                            : row.modelData.icon.startsWith("/") ? "file://" + row.modelData.icon
-                                            : Quickshell.iconPath(row.modelData.icon, "application-x-executable")
-                                    // Not asynchronous: theme icons loaded on the pixmap reader
-                                    // thread come back as the generic fallback (and log "Cannot
-                                    // create children for a parent that is in a different thread").
-                                    // Eight cached 34px icons load fast enough on the GUI thread.
-                                }
-                                Text {
-                                    anchors.centerIn: parent
-                                    visible: !row.modelData.icon && !row.modelData.emoji
-                                    text: row.modelData.glyph || ""
-                                    color: row.modelData.swatch || (row.modelData.accent ? root.cTint : root.cFg)
-                                    font.family: root.glyphFont
-                                    font.pixelSize: 24
-                                }
-                            }
-                            Column {
-                                anchors { left: iconBox.right; leftMargin: row.compact ? 18 : 14
-                                          right: parent.right; rightMargin: row.modelData.caption ? 110 : 16
-                                          verticalCenter: parent.verticalCenter }
-                                spacing: 1
-                                Text {
-                                    width: parent.width
-                                    id: titleText
-                                    text: row.modelData.title
-                                    color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
-                                    font.family: root.uiFont
-                                    font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17
-                                    font.weight: row.current || row.hero ? Font.DemiBold : Font.Normal
-                                    font.letterSpacing: row.hero ? -0.6 : 0
-                                    transformOrigin: Item.Left
-                                    // a new answer pops
                                     Connections {
                                         target: root
-                                        function onCalcOutChanged() { if (row.hero && root.motion) calcPop.restart(); }
+                                        function onQueryChanged() {
+                                            if (root.shown && root.motion && !spin.running) hop.restart();
+                                            if (root.mode === "claude") robot.look = 1;   // peeks at what you're typing
+                                        }
+                                        function onModeChanged() { if (root.shown && root.motion) { hop.stop(); spin.restart(); } }
                                     }
                                     SequentialAnimation {
-                                        id: calcPop
-                                        NumberAnimation { target: titleText; property: "scale"; to: 1.08; duration: 70; easing.type: Easing.OutQuad }
-                                        NumberAnimation { target: titleText; property: "scale"; to: 1; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 2.5 }
+                                        id: hop
+                                        NumberAnimation { target: glyph; property: "scale"; to: 1.22; duration: 55; easing.type: Easing.OutQuad }
+                                        NumberAnimation { target: glyph; property: "scale"; to: 1; duration: 230; easing.type: Easing.OutBack; easing.overshoot: 3 }
                                     }
-                                    font.features: { "tnum": 1 }
-                                    elide: Text.ElideRight
+                                    ParallelAnimation {
+                                        id: spin
+                                        RotationAnimation { target: glyph; from: -200; to: 0; duration: 380; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+                                        SequentialAnimation {
+                                            NumberAnimation { target: glyph; property: "scale"; from: 0.4; to: 1.25; duration: 200; easing.type: Easing.OutQuad }
+                                            NumberAnimation { target: glyph; property: "scale"; to: 1; duration: 180; easing.type: Easing.OutBack; easing.overshoot: 2.5 }
+                                        }
+                                    }
+                                    SequentialAnimation {
+                                        id: glyphTilt
+                                        NumberAnimation { target: glyph; property: "rotation"; to: -18; duration: 60 }
+                                        NumberAnimation { target: glyph; property: "rotation"; to: 14; duration: 90 }
+                                        NumberAnimation { target: glyph; property: "rotation"; to: 0; duration: 160; easing.type: Easing.OutBack }
+                                    }
+                                    // Claude (and listening): a gentle bob, and the robot blinks now and then
+                                    SequentialAnimation on bob {
+                                        running: ring.active && root.shown && root.motion
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) glyph.bob = 0
+                                        NumberAnimation { to: -2.5; duration: 700; easing.type: Easing.InOutSine }
+                                        NumberAnimation { to: 1.5; duration: 700; easing.type: Easing.InOutSine }
+                                    }
+                                    // Thinking: eyes dart side to side and the antenna pulses.
+                                    Timer {
+                                        running: robot.thinking && root.motion
+                                        repeat: true
+                                        interval: 260
+                                        onTriggered: robot.look = robot.look > 0 ? -1 : 1
+                                        onRunningChanged: if (!running) robot.look = 0
+                                    }
+                                    SequentialAnimation {
+                                        running: robot.thinking && root.motion
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) antennaBall.scale = 1
+                                        NumberAnimation { target: antennaBall; property: "scale"; to: 1.7; duration: 300; easing.type: Easing.OutQuad }
+                                        NumberAnimation { target: antennaBall; property: "scale"; to: 1; duration: 300; easing.type: Easing.InQuad }
+                                    }
+                                    // Talking while the answer streams in.
+                                    SequentialAnimation {
+                                        running: robot.talking && root.motion
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) robot.talk = 0
+                                        NumberAnimation { target: robot; property: "talk"; to: 1; duration: 90 }
+                                        NumberAnimation { target: robot; property: "talk"; to: 0.2; duration: 110 }
+                                        NumberAnimation { target: robot; property: "talk"; to: 0.8; duration: 80 }
+                                        NumberAnimation { target: robot; property: "talk"; to: 0; duration: 120 }
+                                    }
+                                    Timer {
+                                        running: root.mode === "claude" && root.shown && root.motion && !root.answering
+                                        repeat: true
+                                        interval: 2600
+                                        onTriggered: {
+                                            interval = 1800 + Math.random() * 2600;
+                                            const r = Math.random();
+                                            if (r < 0.2) doubleBlink.restart();
+                                            else if (r < 0.45) robot.look = robot.look ? 0 : (Math.random() < 0.5 ? -1 : 1);
+                                            else blinkAnim.restart();
+                                        }
+                                    }
+                                    SequentialAnimation {
+                                        id: blinkAnim
+                                        NumberAnimation { target: robot; property: "lid"; to: 1; duration: 70; easing.type: Easing.InQuad }
+                                        NumberAnimation { target: robot; property: "lid"; to: 0; duration: 120; easing.type: Easing.OutQuad }
+                                    }
+                                    SequentialAnimation {
+                                        id: doubleBlink
+                                        NumberAnimation { target: robot; property: "lid"; to: 1; duration: 60 }
+                                        NumberAnimation { target: robot; property: "lid"; to: 0; duration: 90 }
+                                        PauseAnimation { duration: 90 }
+                                        NumberAnimation { target: robot; property: "lid"; to: 1; duration: 60 }
+                                        NumberAnimation { target: robot; property: "lid"; to: 0; duration: 110 }
+                                    }
                                 }
-                                Text {
-                                    width: parent.width
-                                    visible: !!row.modelData.sub
-                                    text: row.modelData.sub || ""
-                                    color: root.cMuted
+                                TextInput {
+                                    id: input
+                                    anchors { left: glyph.right; leftMargin: 14; right: chip.left; rightMargin: 8
+                                              verticalCenter: parent.verticalCenter }
+                                    onTextEdited: root.edited(text)
+                                    color: root.cFg
+                                    selectionColor: root.cTint
+                                    cursorDelegate: Rectangle {
+                                        width: 2; radius: 1
+                                        color: root.cTint
+                                        SequentialAnimation on opacity {
+                                            running: root.shown && root.motion
+                                            loops: Animation.Infinite
+                                            PauseAnimation { duration: 500 }
+                                            NumberAnimation { to: 0.15; duration: 220; easing.type: Easing.InOutSine }
+                                            NumberAnimation { to: 1; duration: 220; easing.type: Easing.InOutSine }
+                                        }
+                                    }
                                     font.family: root.uiFont
-                                    font.pixelSize: 13
-                                    elide: Text.ElideRight
+                                    font.pixelSize: 24
+                                    font.letterSpacing: -0.2
+                                    font.features: { "tnum": 1 }
+                                    focus: true
+                                    clip: true
+                                    Connections {
+                                        target: root
+                                        function onShownChanged() {
+                                            if (root.shown) { input.forceActiveFocus(); input.cursorPosition = input.text.length; }
+                                        }
+                                    }
+                                    Text {
+                                        id: hint
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: !input.text
+                                        text: root.listening
+                                              ? (root.voxState === "recording" ? "I'm all ears…   Alt+Z to stop, Esc to cancel" : "Thinking about what you said…")
+                                              : root.modePlaceholder || root.greeting
+                                        Connections {
+                                            target: root
+                                            function onShownChanged() { if (root.shown && root.motion) hintIn.restart(); }
+                                        }
+                                        ParallelAnimation {
+                                            id: hintIn
+                                            NumberAnimation { target: hint; property: "opacity"; from: 0; to: 1; duration: 260; easing.type: Easing.OutCubic }
+                                            NumberAnimation { target: hint; property: "x"; from: 14; to: 0; duration: 340; easing.type: Easing.OutBack; easing.overshoot: 2 }
+                                        }
+                                        color: root.cMuted
+                                        font.family: root.uiFont
+                                        font.pixelSize: 19
+                                    }
+                                    Keys.onPressed: (ev) => {
+                                        const n = root.results.length;
+                                        const ctrl = ev.modifiers & Qt.ControlModifier;
+                                        if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
+                                        else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
+                                        else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
+                                        // with the box empty there's no cursor to move: step through the modes
+                                        else if ((ev.key === Qt.Key_Left || ev.key === Qt.Key_Right) && !input.text
+                                                 && !ev.modifiers && !root.listening && !root.answering) {
+                                            root.cycleMode(ev.key === Qt.Key_Right ? 1 : -1);
+                                        }
+                                        else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { root.activate(root.sel, !!(ev.modifiers & Qt.ShiftModifier)); }
+                                        else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_Tab || (ctrl && (ev.key === Qt.Key_J || ev.key === Qt.Key_N))) {
+                                            if (n) root.sel = (root.sel + 1) % n;
+                                        } else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_Backtab || (ctrl && (ev.key === Qt.Key_K || ev.key === Qt.Key_P))) {
+                                            if (n) root.sel = (root.sel - 1 + n) % n;
+                                        } else if (ev.key === Qt.Key_PageDown) {
+                                            if (n) root.sel = Math.min(n - 1, root.sel + root.maxRows - 1);
+                                        } else if (ev.key === Qt.Key_PageUp) {
+                                            if (n) root.sel = Math.max(0, root.sel - root.maxRows + 1);
+                                        } else return;
+                                        ev.accepted = true;
+                                    }
                                 }
-                            }
-                        }
-                    }
-
-                    // footer: what the keys do right now
-                    Item {
-                        width: parent.width
-                        height: 34
-                        Rectangle { width: parent.width; height: 1; color: root.tint(root.cFg, 0.07) }
-                        Row {
-                            x: 12; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
-                            spacing: 7
-                            Rectangle {
-                                id: footDot
-                                width: 7; height: 7; radius: 3.5
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: root.cTint
-                                SequentialAnimation on opacity {
-                                    running: (root.answering || root.listening) && root.motion
-                                    loops: Animation.Infinite
-                                    onRunningChanged: if (!running) footDot.opacity = 1
-                                    NumberAnimation { to: 0.25; duration: 450 }
-                                    NumberAnimation { to: 1; duration: 450 }
+                                Rectangle {
+                                    id: chip
+                                    readonly property bool voice: root.listening || !!root.voiceNote
+                                    anchors { right: mic.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                    visible: voice || root.copied || root.mode !== "apps"
+                                    width: visible ? chipText.implicitWidth + 22 : 0
+                                    height: 28
+                                    radius: 14
+                                    color: chip.voice ? root.tint(root.cRec, 0.22) : root.tint(root.cTint, 0.22)
+                                    // pops in when a mode starts
+                                    scale: visible ? 1 : 0.6
+                                    Behavior on scale {
+                                        enabled: root.motion
+                                        NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                                    }
+                                    Text {
+                                        id: chipText
+                                        anchors.centerIn: parent
+                                        text: root.listening ? (root.voxState === "recording" ? "Listening" : "Transcribing")
+                                              : root.copied ? "Copied \u2713"
+                                              : root.voiceNote ? root.voiceNote
+                                              : ({ claude: "Ask Claude", calc: "Calculator", run: "Run", clip: "Clipboard", emoji: "Emoji",
+                                                   windows: "Windows", sessions: "Claude Sessions" })[root.mode] || ""
+                                        color: chip.voice ? root.cRec : root.cTint
+                                        font.family: root.uiFont
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
+                                    }
                                 }
-                            }
-                            Text {
-                                text: root.footerLeft
-                                color: root.cMuted
-                                font.family: root.uiFont
-                                font.pixelSize: 13
-                            }
-                        }
-                        Row {
-                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter
-                                      verticalCenterOffset: 3 }
-                            spacing: 14
-                            Repeater {
-                                model: root.footerHints
-                                Row {
-                                    required property var modelData
-                                    spacing: 6
-                                    Repeater {
-                                        model: modelData[0].split(" ")
-                                        Rectangle {
-                                            required property var modelData
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            width: Math.max(20, keyText.implicitWidth + 10)
-                                            height: 20
-                                            radius: 5
-                                            color: root.tint(root.cFg, 0.07)
-                                            border.width: 1
-                                            border.color: root.tint(root.cFg, 0.12)
-                                            Rectangle {   // keycap lip
-                                                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
-                                                height: 2; radius: 1
-                                                color: root.tint("#000000", 0.25)
-                                            }
-                                            Text {
-                                                id: keyText
-                                                anchors.centerIn: parent
-                                                anchors.verticalCenterOffset: -1
-                                                text: modelData
-                                                color: root.cFg
-                                                font.family: root.uiFont
-                                                font.pixelSize: 12
-                                                font.weight: Font.DemiBold
+                                // mic: click or Alt+Z; breathes red while recording
+                                Rectangle {
+                                    id: mic
+                                    anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                    visible: root.hasVoice
+                                    width: visible ? 34 : 0
+                                    height: 34
+                                    radius: 17
+                                    color: root.listening ? root.tint(root.cRec, 0.25)
+                                           : micArea.containsMouse ? root.tint(root.cFg, 0.08) : "transparent"
+                                    // level bars replace the mic while you speak
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 3
+                                        visible: root.listening && root.voxState === "recording" && root.motion
+                                        Repeater {
+                                            model: 5
+                                            Rectangle {
+                                                required property int index
+                                                readonly property real shape: [0.55, 0.85, 1, 0.8, 0.5][index]
+                                                width: 3; radius: 1.5
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                height: 4 + 18 * Math.min(1, root.micLevel * shape * (0.8 + 0.4 * Math.random()))
+                                                color: root.cRec
+                                                Behavior on height { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
                                             }
                                         }
                                     }
                                     Text {
+                                        id: micGlyph
+                                        visible: !(root.listening && root.voxState === "recording" && root.motion)
+                                        anchors.centerIn: parent
+                                        text: root.listening && root.voxState !== "recording" ? "\u{F051F}" : "\u{F036C}"
+                                        color: root.listening ? root.cRec : root.cMuted
+                                        font.family: root.glyphFont
+                                        font.pixelSize: 20
+                                        SequentialAnimation on opacity {
+                                            running: root.listening && root.voxState === "recording"
+                                            loops: Animation.Infinite
+                                            onRunningChanged: if (!running) micGlyph.opacity = 1
+                                            NumberAnimation { to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                                            NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: micArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: { root.toggleVoice(); input.forceActiveFocus(); }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                id: sep
+                                width: parent.width; height: 1
+                                transform: Translate { x: box.leanAt(col.y + sep.y) }
+                                visible: (list.visible && list.count > 0) || shrug.visible || answerPanel.visible
+                                color: root.tint(root.cFg, 0.08)
+                            }
+
+                            // Ask Claude: the answer streams in here
+                            Item {
+                                id: answerPanel
+                                width: parent.width
+                                transform: Translate { x: box.leanAt(col.y + answerPanel.y + answerPanel.height / 2) }
+                                visible: root.answerShown
+                                clip: true
+                                height: !visible ? 0 : skeleton.visible ? 78
+                                      : errLine.visible ? 46 : Math.min(answerCol.height, 340) + 24
+                                Behavior on height { enabled: root.motion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                                // waiting for the first words: shimmering placeholder lines
+                                Column {
+                                    id: skeleton
+                                    visible: root.answering && !root.answer
+                                    x: 18; y: 16
+                                    spacing: 11
+                                    Repeater {
+                                        model: [0.9, 0.74, 0.48]
+                                        Rectangle {
+                                            required property var modelData
+                                            required property int index
+                                            width: (answerPanel.width - 36) * modelData
+                                            height: 11; radius: 5.5
+                                            color: root.tint(root.cFg, 0.07)
+                                            clip: true
+                                            Rectangle {
+                                                width: 140; height: parent.height
+                                                gradient: Gradient {
+                                                    orientation: Gradient.Horizontal
+                                                    GradientStop { position: 0; color: "transparent" }
+                                                    GradientStop { position: 0.5; color: root.tint(root.cTint, 0.38) }
+                                                    GradientStop { position: 1; color: "transparent" }
+                                                }
+                                                NumberAnimation on x {
+                                                    running: skeleton.visible && root.motion
+                                                    loops: Animation.Infinite
+                                                    from: -140 - index * 60; to: answerPanel.width
+                                                    duration: 1100
+                                                    easing.type: Easing.InOutSine
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row {
+                                    id: errLine
+                                    visible: !!root.answerErr && !root.answer
+                                    x: 18; anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 10
+                                    Text { text: "\u{F0028}"; color: root.cMuted; font.family: root.glyphFont; font.pixelSize: 18 }
+                                    Text { text: root.answerErr; color: root.cMuted; font.family: root.uiFont; font.pixelSize: 15 }
+                                }
+
+                                Flickable {
+                                    id: answerFlick
+                                    visible: !!root.answer
+                                    x: 20; y: 12
+                                    width: parent.width - 40
+                                    height: Math.min(answerCol.height, 340)
+                                    contentHeight: answerCol.height
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    interactive: contentHeight > height
+                                    Column {
+                                        id: answerCol
+                                        width: answerFlick.width
+                                        spacing: 6
+                                        TextEdit {
+                                            id: answerText
+                                            width: parent.width
+                                            readOnly: true
+                                            selectByMouse: true
+                                            wrapMode: TextEdit.Wrap
+                                            textFormat: TextEdit.MarkdownText
+                                            text: root.answer
+                                            color: root.cFg
+                                            selectionColor: root.cTint
+                                            font.family: root.uiFont
+                                            font.pixelSize: 16
+                                            onLinkActivated: (link) => Qt.openUrlExternally(link)
+                                            // follow the text as it streams in
+                                            onTextChanged: if (root.answering) Qt.callLater(() => answerFlick.contentY =
+                                                Math.max(0, answerFlick.contentHeight - answerFlick.height))
+                                        }
+                                        // typing dots while more is coming
+                                        Row {
+                                            visible: root.answering
+                                            spacing: 5
+                                            height: visible ? 10 : 0
+                                            Repeater {
+                                                model: 3
+                                                Rectangle {
+                                                    required property int index
+                                                    width: 6; height: 6; radius: 3
+                                                    color: root.cTint
+                                                    SequentialAnimation on opacity {
+                                                        running: root.answering && root.motion
+                                                        loops: Animation.Infinite
+                                                        PauseAnimation { duration: index * 140 }
+                                                        NumberAnimation { to: 0.2; duration: 280 }
+                                                        NumberAnimation { to: 1; duration: 280 }
+                                                        PauseAnimation { duration: (2 - index) * 140 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // nothing matched
+                            Item {
+                                id: shrug
+                                width: parent.width
+                                transform: Translate { x: box.leanAt(col.y + shrug.y + shrug.height / 2) }
+                                height: visible ? 56 : 0
+                                visible: root.mode === "apps" && !!root.arg && root.results.length === 0
+                                onVisibleChanged: if (visible && root.motion) shrugIn.restart()
+                                Row {
+                                    id: shrugRow
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: 18
+                                    spacing: 14
+                                    transform: Translate { id: shrugShift }
+                                    Text {
+                                        text: "\u00AF\\_(\u30C4)_/\u00AF"
+                                        color: root.cTint
+                                        font.pixelSize: 18
+                                    }
+                                    Text {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: modelData[1]
+                                        text: "Nothing by that name.  Start with  ?  and Claude can have a go."
+                                        color: root.cMuted
+                                        font.family: root.uiFont
+                                        font.pixelSize: 15
+                                    }
+                                }
+                                ParallelAnimation {
+                                    id: shrugIn
+                                    NumberAnimation { target: shrugRow; property: "opacity"; from: 0; to: 1; duration: 200 }
+                                    NumberAnimation { target: shrugShift; property: "y"; from: 8; to: 0; duration: 260; easing.type: Easing.OutBack; easing.overshoot: 2 }
+                                }
+                            }
+
+                            ListView {
+                                id: list
+                                // Rows shift left along the lean, so the view is widened by
+                                // `pad` each side (its clip would cut them off) and rows sit
+                                // `pad` in; rowLean() is a row's shift at its centre.
+                                readonly property real pad: Math.ceil(root.slant * 800)
+                                function rowLean(y, h) { return pad + box.leanAt(col.y + list.y + y - list.contentY + h / 2); }
+                                x: -pad
+                                width: parent.width + 2 * pad
+                                visible: !root.answerShown
+                                // at most maxRows rows tall; longer lists (all apps A–Z) scroll
+                                height: visible ? Math.min(contentHeight, root.maxRows * 56) : 0
+                                interactive: contentHeight > height
+                                boundsBehavior: Flickable.StopAtBounds
+                                clip: true
+                                model: root.results
+                                currentIndex: root.sel
+                                // keep the selected row in view when the keys move it
+                                Connections {
+                                    target: root
+                                    function onSelChanged() { list.positionViewAtIndex(root.sel, ListView.Contain); }
+                                    function onResultsChanged() { list.positionViewAtBeginning(); }
+                                }
+                                // The highlight is moved by hand so it can overshoot a little.
+                                highlightFollowsCurrentItem: false
+                                highlight: Item {
+                                    id: hl
+                                    width: list.width - 2 * list.pad
+                                    height: list.currentItem ? list.currentItem.height : 56
+                                    y: list.currentItem ? list.currentItem.y : 0
+                                    transform: Translate { x: list.rowLean(hl.y, hl.height) }
+                                    Behavior on y {
+                                        enabled: root.motion
+                                        NumberAnimation { duration: 190; easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+                                    }
+                                    // a little parallelogram of its own, on the card's lean
+                                    Shape {
+                                        anchors.fill: parent
+                                        preferredRendererType: Shape.CurveRenderer
+                                        ShapePath {
+                                            strokeWidth: 1
+                                            strokeColor: root.tint(root.cTint, 0.18)
+                                            fillGradient: LinearGradient {
+                                                x1: 0; y1: 0; x2: hl.width; y2: 0
+                                                GradientStop { position: 0; color: root.tint(root.cTint, 0.26) }
+                                                GradientStop { position: 1; color: root.tint(root.cTint, 0.07) }
+                                            }
+                                            PathSvg {
+                                                path: root.paraPath(root.slant * hl.height / 2 + 0.5, 0.5,
+                                                                    hl.width - root.slant * hl.height - 1, hl.height - 1,
+                                                                    root.slant, 12)
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 3; height: 24; radius: 2
+                                        x: 5; anchors.verticalCenter: parent.verticalCenter
+                                        rotation: Math.atan(root.slant) * 180 / Math.PI
+                                        color: root.cTint
+                                    }
+                                }
+                                Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+                                delegate: Item {
+                                    id: row
+                                    required property var modelData
+                                    required property int index
+                                    readonly property bool current: index === root.sel
+                                    onCurrentChanged: if (current && root.shown && root.motion) wiggle.restart()
+                                    SequentialAnimation {
+                                        id: wiggle
+                                        NumberAnimation { target: iconBox; property: "rotation"; to: -9; duration: 70; easing.type: Easing.OutQuad }
+                                        NumberAnimation { target: iconBox; property: "rotation"; to: 6; duration: 90; easing.type: Easing.InOutQuad }
+                                        NumberAnimation { target: iconBox; property: "rotation"; to: 0; duration: 140; easing.type: Easing.OutBack }
+                                    }
+                                    width: list.width - 2 * list.pad
+                                    // the calculator answer gets a big row of its own
+                                    readonly property bool hero: !!row.modelData.calc && !!root.calcOut
+                                    // pinned most-used apps are compact: smaller icon and title, no subtitle
+                                    readonly property bool compact: !!row.modelData.pinned
+                                    height: hero ? 86 : compact ? 42 : 56
+
+                                    // rows cascade in: a quick fade and slide, a little later each
+                                    opacity: root.motion ? 0 : 1
+                                    transform: [
+                                        Translate { id: rowShift; x: root.motion ? 10 : 0 },
+                                        Translate { x: list.rowLean(row.y, row.height) }
+                                    ]
+                                    // only the first screenful cascades; rows scrolled into view just appear
+                                    Component.onCompleted: {
+                                        if (root.motion && row.index < root.maxRows && list.contentY < 1) cascade.start();
+                                        else { row.opacity = 1; rowShift.x = 0; }
+                                    }
+                                    ParallelAnimation {
+                                        id: cascade
+                                        SequentialAnimation {
+                                            PauseAnimation { duration: Math.min(row.index, 7) * 18 }
+                                            NumberAnimation { target: row; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                                        }
+                                        SequentialAnimation {
+                                            PauseAnimation { duration: Math.min(row.index, 7) * 18 }
+                                            NumberAnimation { target: rowShift; property: "x"; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onEntered: root.sel = row.index
+                                        onClicked: root.activate(row.index)
+                                    }
+                                    // divider between the pinned most-used apps and A–Z
+                                    Rectangle {
+                                        visible: !!row.modelData.divider
+                                        x: 16; width: parent.width - 32; height: 1
+                                        color: root.tint(root.cFg, 0.16)
+                                    }
+                                    // "Most used" / "All apps", small and muted at the right of a section's first row
+                                    Text {
+                                        visible: !!row.modelData.caption
+                                        anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
+                                        text: (row.modelData.caption || "").toUpperCase()
+                                        color: root.cMuted
+                                        opacity: 0.75
+                                        font.family: root.uiFont
+                                        font.pixelSize: 10
+                                        font.weight: Font.DemiBold
+                                        font.letterSpacing: 1.2
+                                    }
+                                    Item {
+                                        id: iconBox
+                                        x: row.compact ? 20 : 16
+                                        width: row.compact ? 26 : 34; height: width
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        // the selected icon pops up a little and wiggles; it leaps when launched
+                                        scale: row.current ? (root.launched ? 1.45 : 1.14) : 1
+                                        Behavior on scale {
+                                            enabled: root.motion
+                                            NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.4 }
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: !!row.modelData.emoji
+                                            text: row.modelData.emoji || ""
+                                            font.family: root.emojiFont
+                                            font.pixelSize: 26
+                                        }
+                                        IconImage {
+                                            anchors.fill: parent
+                                            visible: !!row.modelData.icon
+                                            source: !row.modelData.icon ? ""
+                                                    : row.modelData.icon.startsWith("/") ? "file://" + row.modelData.icon
+                                                    : Quickshell.iconPath(row.modelData.icon, "application-x-executable")
+                                            // Not asynchronous: theme icons loaded on the pixmap reader
+                                            // thread come back as the generic fallback (and log "Cannot
+                                            // create children for a parent that is in a different thread").
+                                            // Eight cached 34px icons load fast enough on the GUI thread.
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: !row.modelData.icon && !row.modelData.emoji
+                                            text: row.modelData.glyph || ""
+                                            color: row.modelData.swatch || (row.modelData.accent ? root.cTint : root.cFg)
+                                            font.family: root.glyphFont
+                                            font.pixelSize: 24
+                                        }
+                                    }
+                                    Column {
+                                        anchors { left: iconBox.right; leftMargin: row.compact ? 18 : 14
+                                                  right: parent.right; rightMargin: row.modelData.caption ? 110 : 16
+                                                  verticalCenter: parent.verticalCenter }
+                                        spacing: 1
+                                        Text {
+                                            width: parent.width
+                                            id: titleText
+                                            text: row.modelData.title
+                                            color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
+                                            font.family: root.uiFont
+                                            font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17
+                                            font.weight: row.current || row.hero ? Font.DemiBold : Font.Normal
+                                            font.letterSpacing: row.hero ? -0.6 : 0
+                                            transformOrigin: Item.Left
+                                            // a new answer pops
+                                            Connections {
+                                                target: root
+                                                function onCalcOutChanged() { if (row.hero && root.motion) calcPop.restart(); }
+                                            }
+                                            SequentialAnimation {
+                                                id: calcPop
+                                                NumberAnimation { target: titleText; property: "scale"; to: 1.08; duration: 70; easing.type: Easing.OutQuad }
+                                                NumberAnimation { target: titleText; property: "scale"; to: 1; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 2.5 }
+                                            }
+                                            font.features: { "tnum": 1 }
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            visible: !!row.modelData.sub
+                                            text: row.modelData.sub || ""
+                                            color: root.cMuted
+                                            font.family: root.uiFont
+                                            font.pixelSize: 13
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+
+                            // footer: what the keys do right now
+                            Item {
+                                id: footer
+                                width: parent.width
+                                height: 34
+                                transform: Translate { x: box.leanAt(col.y + footer.y + footer.height / 2) }
+                                Rectangle { width: parent.width; height: 1; color: root.tint(root.cFg, 0.07) }
+                                Row {
+                                    x: 12; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
+                                    spacing: 7
+                                    Rectangle {
+                                        id: footDot
+                                        width: 7; height: 7; radius: 3.5
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: root.cTint
+                                        SequentialAnimation on opacity {
+                                            running: (root.answering || root.listening) && root.motion
+                                            loops: Animation.Infinite
+                                            onRunningChanged: if (!running) footDot.opacity = 1
+                                            NumberAnimation { to: 0.25; duration: 450 }
+                                            NumberAnimation { to: 1; duration: 450 }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.footerLeft
                                         color: root.cMuted
                                         font.family: root.uiFont
                                         font.pixelSize: 13
                                     }
                                 }
+                                Row {
+                                    anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter
+                                              verticalCenterOffset: 3 }
+                                    spacing: 14
+                                    Repeater {
+                                        model: root.footerHints
+                                        Row {
+                                            required property var modelData
+                                            spacing: 6
+                                            Repeater {
+                                                model: modelData[0].split(" ")
+                                                Rectangle {
+                                                    required property var modelData
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: Math.max(20, keyText.implicitWidth + 10)
+                                                    height: 20
+                                                    radius: 5
+                                                    color: root.tint(root.cFg, 0.07)
+                                                    border.width: 1
+                                                    border.color: root.tint(root.cFg, 0.12)
+                                                    Rectangle {   // keycap lip
+                                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
+                                                        height: 2; radius: 1
+                                                        color: root.tint("#000000", 0.25)
+                                                    }
+                                                    Text {
+                                                        id: keyText
+                                                        anchors.centerIn: parent
+                                                        anchors.verticalCenterOffset: -1
+                                                        text: modelData
+                                                        color: root.cFg
+                                                        font.family: root.uiFont
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: modelData[1]
+                                                color: root.cMuted
+                                                font.family: root.uiFont
+                                                font.pixelSize: 13
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
+                    }
+                    ShaderEffectSource {
+                        id: snap
+                        sourceItem: pane
+                        live: false
+                        // shown (all but invisibly) while capturing: a hidden source
+                        // never renders, so the snapshot would catch the new mode
+                        visible: root.doorOpen || doorWait.running
+                        x: root.doorOpen ? -root.doorStep * box.width * root.doorT : 0
+                        opacity: root.doorOpen ? 1 - 0.55 * root.doorT : 0.01
+                    }
+                    // the incoming door's leading edge: a bright seam on the lean
+                    Shape {
+                        visible: root.doorOpen
+                        anchors.fill: parent
+                        opacity: 1 - root.doorT
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            id: seam
+                            readonly property real x0: stage.edge0 + pane.x + (root.doorStep > 0 ? 0 : box.width)
+                            strokeWidth: 2
+                            strokeColor: Qt.lighter(root.cTint, 1.3)
+                            fillColor: "transparent"
+                            capStyle: ShapePath.RoundCap
+                            startX: x0; startY: 6
+                            PathLine { x: seam.x0 - root.slant * (box.height - 6); y: box.height - 6 }
                         }
                     }
                 }
@@ -2003,7 +2195,7 @@ ShellRoot {
                     fillRule: ShapePath.OddEvenFill
                     fillGradient: ConicalGradient {
                         id: sweep
-                        centerX: ring.width / 2
+                        centerX: ring.width / 2 + box.leanAt(ring.height / 2)
                         centerY: ring.height / 2
                         GradientStop { position: 0.00; color: root.tint(root.cTint, 1) }
                         GradientStop { position: 0.18; color: root.tint(root.cTint, 0) }
@@ -2017,8 +2209,7 @@ ShellRoot {
                         }
                     }
                     // outer edge minus inner edge = a 2px rounded ring
-                    PathRectangle { width: ring.width; height: ring.height; radius: box.radius }
-                    PathRectangle { x: 2; y: 2; width: ring.width - 4; height: ring.height - 4; radius: box.radius - 2 }
+                    PathSvg { path: box.outline(0) + " " + box.outline(2) }
                 }
             }
         }
