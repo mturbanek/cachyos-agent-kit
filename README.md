@@ -64,26 +64,27 @@ This endpoint is undocumented and may change.
 
 | Type | Does |
 |---|---|
-| `fire`, `ffx`, `lc` | apps, by name, word starts, initials or letters within a word; ranked by match plus how often KDE has launched them |
+| `fire`, `ffx`, `lc` | apps, by name, word starts, initials or letters within a word, with the matched letters highlighted; ranked by match plus how often you've launched them lately |
 | `2+2*3` | arithmetic is answered as the first row; Enter copies it |
 | `= 3 ft to cm` | qalc: units, currencies, functions |
 | `? how many ml in a cup` | `Enter` streams a short answer into the launcher; `Enter` again copies it, `Shift+Enter` continues in Claude Code |
-| `> htop` | runs a command in kitty |
+| `> htop` | runs a command in kitty; below it, commands you've run from here before, newest first (`Shift+Enter` on one puts it in the box to edit) |
 | `sleep`, `lock`, `restart`… | system actions (restart, shut down and log out ask first) |
-| `:` or `: party` | emoji by name or keyword (Plasma's emoji list); the ones you use float to the top |
+| `:` or `: party` | emoji by name or keyword (Plasma's emoji list); `Enter` copies it; the ones you use float to the top |
 | `w ` or `w fire` | open windows, by title or app (KWin's window list); `Enter` switches to it. Typing an app's name also lists its open windows (up to 2) below the app |
 | `bald`, `battle` | installed games, ranked with the apps: Steam (every library; Proton and runtimes left out) and Faugus; `Enter` starts it |
 | `c ` or `c launcher` | your 40 most recent Claude Code sessions, by name or first prompt, newest first; `Enter` resumes it in its folder |
 | `tv off`, `tv on` | the TV, when [lgtv-sleep](https://github.com/mturbanek/lgtv-sleep) is installed |
 | `lights purple`, `lights off`, `lights on` | case and keyboard lighting (needs the RGB add-on); also `lights #ff8800` and OpenRGB profile names |
 | `nas` | opens `/mnt/nas` |
+| `scr`, `down` | recent files and folders (KDE's history of what you opened in Dolphin, Gwenview, Spectacle…), up to 3 on a clear match; `Enter` opens, `Shift+Enter` shows a file in its folder |
 | `Alt+Z` or the mic | speak instead of typing (with `voice/install.sh`) |
 
-With the box empty it shows your 3 most-used apps, then every other app A–Z; the list scrolls with the mouse wheel or the keys. `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select, `PageUp`/`PageDown` jump a screenful; `Enter` runs. The footer shows what the keys do right now. A prefix (`?`, `=`, `>`, `:`, `w `, `c `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps. With the box empty, `Left`/`Right` step through the modes (apps → windows → sessions → ask → calc → run → emoji, wrapping around); once you've typed something they move the cursor as usual.
+With the box empty it shows your 3 most-used apps, then every other app A–Z; the list scrolls with the mouse wheel or the keys. `Up`/`Down`, `Tab`, `Ctrl+J`/`K` or `Ctrl+N`/`P` select, `PageUp`/`PageDown` jump a screenful; `Enter` runs; a chip on the selected row says what it will do (Open, Switch, Run, Copy…), and the footer shows the other keys. A prefix (`?`, `=`, `>`, `:`, `w `, `c `) switches the mode without staying in the box: the chip, color and placeholder show the mode, and `Backspace` in an empty box goes back to apps. With the box empty, `Left`/`Right` step through the modes (apps → run → windows → sessions → ask → calc → emoji, wrapping around) as sliding doors, with dots in the footer showing where you are (click one to jump); once you've typed something they move the cursor as usual.
 
 **Quick answers:** `? question` then `Enter` runs `claude -p` with Haiku (no tools, no MCP servers, no saved session) and streams a short, formatted answer into the card; the first words usually arrive in under a second. `Esc` stops it. Set `AGENT_LAUNCHER_MODEL` in the service's environment to use another model. It uses your Claude plan.
 
-**Pasting:** emoji rows go on both the clipboard and the primary selection, then `launcher-paste` sends `Shift+Insert` through ydotool once focus is back in your window. `Shift+Insert` pastes the clipboard in Qt, GTK, Firefox and Chromium apps and the primary selection in terminals, so the same key works everywhere. It needs `ydotool` (`./install.sh` enables its service when the package is installed); without it, use `Shift+Enter` and paste yourself.
+**Most used:** apps are ranked from KDE's launch history (the one Kickoff reads), counting each launch from the last 90 days at half weight per week of age. Launches from the launcher are recorded there too, so they count here and in Kickoff's frequently used.
 
 **Lights:** `lights` (also usable from a terminal: `lights list`) sets every OpenRGB device to one color through the SDK server, for this session only. `lights on` loads OpenRGB's startup profile, and waking from sleep does the same.
 
@@ -234,7 +235,7 @@ Off: `systemctl --user disable --now rgb-cues` (the hooks then do nothing). Logs
 ```sh
 systemctl --user disable --now crash-watch update-watch.path health-check.timer
 kpackagetool6 -t Plasma/Applet -r io.github.mturbanek.claudeusage
-rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch,health-check,mic-level,launcher-paste,launcher-emoji,launcher-games,launcher-sessions} \
+rm ~/.local/bin/{agent-launch,agent-focus,agent-ask,ocr-region,remind,crash-watch,crash-mute,firefox-crash-info,agent-shortcut,claude-usage,update-check,update-watch,health-check,mic-level,launcher-emoji,launcher-games,launcher-sessions} \
    ~/.local/share/applications/{claude-agent,claude-focus,claude-ask,ocr-region}.desktop ~/.local/share/kio/servicemenus/claude-ask.desktop \
    ~/.config/fish/conf.d/agent.fish ~/.config/systemd/user/{crash-watch.service,update-watch.path,update-watch.service,health-check.service,health-check.timer} \
    ~/.agents/skills/{diagnose-crash,review-update,review-health,cachyos-system}

@@ -39,7 +39,7 @@ install -m644 systemd/crash-watch.service systemd/update-watch.path systemd/upda
 LAUNCHER=
 if command -v qs >/dev/null; then
     LAUNCHER=1
-    install -m755 bin/agent-launcher bin/launcher-paste bin/launcher-emoji bin/launcher-games bin/launcher-sessions "$BIN/"
+    install -m755 bin/agent-launcher bin/launcher-emoji bin/launcher-games bin/launcher-sessions "$BIN/"
     mkdir -p "$HOME/.local/share/agent-kit/launcher"
     install -m644 share/launcher/shell.qml "$HOME/.local/share/agent-kit/launcher/"
     sed "s|@BIN@|$BIN|" applications/agent-launcher.desktop >"$HOME/.local/share/applications/agent-launcher.desktop"
@@ -76,18 +76,6 @@ if [ -n "$LAUNCHER" ]; then
     systemctl --user enable agent-launcher.service
     systemctl --user restart agent-launcher.service
 fi
-# ydotool: the launcher's emoji rows paste with it (Shift+Insert).
-# At login the user manager starts a few ms before logind grants the uinput
-# ACL, so ydotoold's first start failed with EACCES; wait for the device.
-if [ -n "$LAUNCHER" ] && command -v ydotoold >/dev/null; then
-    mkdir -p "$HOME/.config/systemd/user/ydotool.service.d"
-    cat >"$HOME/.config/systemd/user/ydotool.service.d/wait-for-uinput.conf" <<'EOF'
-[Service]
-ExecStartPre=/bin/sh -c 'i=0; while [ ! -w /dev/uinput ] && [ $$i -lt 100 ]; do sleep 0.1; i=$$((i + 1)); done'
-EOF
-    systemctl --user daemon-reload
-    systemctl --user enable --now ydotool.service
-fi
 
 # KDE must know new launchers before their keys are pressed, or kglobalaccel
 # fails to start them and drops the binding.
@@ -112,8 +100,6 @@ else
         echo "Optional: install libqalculate so the launcher can calculate (= 3 ft to cm, or just 2+2)."
     command -v sqlite3 >/dev/null ||
         echo "Optional: install sqlite so the launcher ranks apps by how often KDE has launched them."
-    command -v ydotoold >/dev/null ||
-        echo "Optional: install ydotool so emoji picks paste themselves (else Shift+Enter copies)."
     [ -x "$BIN/voxtype" ] ||
         echo "Optional: voice/install.sh adds voice input to the launcher (Alt+Z; ~1.6 GB model)."
 fi

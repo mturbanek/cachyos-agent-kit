@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.6.0 — 2026-11-15
+- Launcher: matched letters are highlighted (bold, in the mode's color) in
+  result titles.
+- Launcher: the selected row carries a chip saying what Enter does (Open,
+  Switch, Run, Resume, Play, Copy, Ask); the footer keeps the other keys.
+- Launcher: recent files and folders (KDE's activity history) show up in the
+  normal search on a clear match, up to 3; Enter opens, Shift+Enter shows a
+  file in its folder.
+- Launcher: "Most used" was frozen on Nov 11. kstart doesn't report launches
+  to KDE (only Plasma's taskbar, Kickoff and KRunner do), and KDE's cached
+  scores never decay until the app is launched again. Launches from here are
+  now registered with KDE (as Kickoff does, so Kickoff benefits too), and
+  apps are ranked from the individual launch events of the last 90 days,
+  each worth half as much per week of age.
+- Launcher: run mode keeps a history of commands run from it, newest first
+  and filtered as you type; Enter on an empty box re-runs the newest,
+  Shift+Enter puts a past command in the box to edit. Run is now one door
+  right of apps (apps → run → windows → sessions → ask → calc → emoji).
+- Launcher: emoji Enter copies (clipboard and primary selection) instead of
+  pasting; `launcher-paste` and the installer's ydotool setup are gone.
+- Launcher: hovering only selects a row after the pointer really moves. A
+  resting pointer used to grab the selection as rows reshuffled under it
+  while typing, so Enter ran the wrong row.
+
 ## 2.5.1 — 2026-11-15
 - Launcher: dropped the `v ` clipboard-history mode (and its place in the
   Left/Right cycle and the app search). `launcher-paste` loses `--klipper`;

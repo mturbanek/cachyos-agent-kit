@@ -8,7 +8,7 @@
 //               Shift+Enter continues in Claude Code (agent-launch)
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
-//   : text      emoji (Plasma's emoji list); Enter pastes, Shift+Enter copies
+//   : text      emoji (Plasma's emoji list); Enter copies it
 //   w text      open windows (KWin's window runner); Enter switches to it
 //   (games from Steam and Faugus show up in the app search too)
 //   c text      recent Claude Code sessions; Enter resumes one in its folder
@@ -47,7 +47,7 @@ ShellRoot {
     property var results: []
     property int sel: 0
     property var history: ({})      // desktop id -> { n: count, t: last ms }
-    property var kdeUsage: ({})     // desktop id -> KDE activity score (decays over time)
+    property var kdeUsage: ({})     // desktop id -> recent launches, each halved per 7 days old (see usage)
     property string calcOut: ""     // qalc / inline arithmetic result
 
     // ---- palette: from the Plasma color scheme (kdeglobals) -------------------
@@ -83,7 +83,7 @@ ShellRoot {
                                  : mode === "claude" ? "#D97757"
                                  : mode === "calc" ? "#3CC6B5"
                                  : mode === "run" ? "#5BC97A"
-: mode === "emoji" ? "#F5C542"
+                                 : mode === "emoji" ? "#F5C542"
                                  : mode === "windows" ? "#8AA4FF"
                                  : mode === "sessions" ? "#C08457" : cAccent
     // ---- shape: the card is a parallelogram leaning like "/" ------------------
@@ -231,21 +231,55 @@ ShellRoot {
 
     Process {
         id: usage
-        // The same launch history Kickoff's "frequently used" reads; KIO
-        // (and so kstart) records every app launch into it.
+        // The launch history Kickoff's "frequently used" reads. Only Plasma's
+        // own launchers (taskbar, Kickoff, KRunner) record into it, not kstart,
+        // so activate() records launches from here too (recordLaunch).
+        // Ranked from the individual launch events, each worth half as much
+        // per 7 days old, rather than KDE's cached scores: those only decay
+        // when that app is launched again, so an app you stopped using kept
+        // its old score indefinitely and recent habits barely moved the list.
         command: ["sqlite3", "-readonly", "-separator", "\t",
                   root.home + "/.local/share/kactivitymanagerd/resources/database",
-                  "select substr(targettedResource, 14), max(cachedScore) from ResourceScoreCache " +
-                  "where targettedResource like 'applications:%' group by 1"]
+                  "select substr(targettedResource, 14), start from ResourceEvent " +
+                  "where targettedResource like 'applications:%' and start > strftime('%s', 'now', '-90 days')"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const u = {};
+                const u = {}, now = Date.now() / 1000;
                 for (const line of this.text.split("\n")) {
-                    const [id, sc] = line.split("\t");
-                    if (id) u[id.replace(/\.desktop$/, "")] = Number(sc) || 0;
+                    const [res, t] = line.split("\t");
+                    if (!res) continue;
+                    const id = res.replace(/\.desktop$/, "");
+                    const days = Math.max(0, (now - (Number(t) || now)) / 86400);
+                    u[id] = (u[id] || 0) + Math.pow(0.5, days / 7);
                 }
                 root.kdeUsage = u;
                 if (root.shown) root.refresh();
+            }
+        }
+    }
+
+    // Recent files and folders: the same KDE activity history (files opened
+    // through Dolphin, Gwenview, Spectacle, KIO file dialogs...), newest
+    // first, only paths that still exist. Read fresh each time the launcher opens.
+    property var recentFiles: []    // [{ path, dir, score, t }]
+    Process {
+        id: filesProc
+        command: ["sh", "-c",
+                  "sqlite3 -readonly -separator '\t' \"$1\" \"select targettedResource, max(cachedScore), max(lastUpdate) " +
+                  "from ResourceScoreCache where targettedResource like '/%' group by 1 order by 3 desc limit 300\" | " +
+                  "while IFS='\t' read -r p s t; do " +
+                  "if [ -d \"$p\" ]; then printf 'd\\t%s\\t%s\\t%s\\n' \"$p\" \"$s\" \"$t\"; " +
+                  "elif [ -e \"$p\" ]; then printf 'f\\t%s\\t%s\\t%s\\n' \"$p\" \"$s\" \"$t\"; fi; done",
+                  "sh", root.home + "/.local/share/kactivitymanagerd/resources/database"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const out = [];
+                for (const line of this.text.split("\n")) {
+                    const [kind, path, sc, t] = line.split("\t");
+                    if (path) out.push({ path: path, dir: kind === "d", score: Number(sc) || 0, t: Number(t) || 0 });
+                }
+                root.recentFiles = out;
+                if (root.shown && root.arg) root.refresh();
             }
         }
     }
@@ -290,7 +324,7 @@ ShellRoot {
     // Backspace in an empty box drops the prefix (back to apps).
     readonly property var prefixes: ["?", "=", ">", ":", "w ", "c "]
     // Left/Right in an empty box step through the modes in this order.
-    readonly property var modeCycle: ["", "w ", "c ", "?", "=", ">", ":"]
+    readonly property var modeCycle: ["", ">", "w ", "c ", "?", "=", ":"]
     // Sliding doors: the card's content is snapshotted, the mode switches
     // underneath, then the snapshot slides out one side while the live new
     // mode slides in from the other, both clipped to the card's outline.
@@ -357,7 +391,7 @@ ShellRoot {
         claude: "Ask anything…   Enter for a quick answer",
         calc: "Calculate or convert…   3 ft to cm",
         run: "Command to run in kitty…",
-emoji: "Find an emoji…   party, heart, thumbs",
+        emoji: "Find an emoji…   party, heart, thumbs",
         windows: "Switch to a window…",
         sessions: "Resume a Claude Code session…"
     })[mode] || ""
@@ -369,13 +403,31 @@ emoji: "Find an emoji…   party, heart, thumbs",
         copied = false;
         greeting = pickGreeting();
         usage.running = true;
+        filesProc.running = true;
         winProc.running = true;
         gamesProc.running = true;
         setQuery(text);
         sel = 0;
+        keyboardTakes();
         refresh();
         shown = true;
     }
+    // Hover selects a row only after the pointer has really moved. Qt also
+    // sends "entered" when a row slides under a pointer that's sitting
+    // still (the list reshuffles as you type), which silently moved the
+    // selection to whatever row ended up under it, and Enter ran that.
+    // Opening the launcher and every key press hand control back to the
+    // keyboard until the mouse moves again.
+    property bool pointerArmed: false
+    property var pointerAt: null        // scene position of the last hover event
+    function pointerMoved(item, mx, my) {
+        const p = item.mapToItem(null, mx, my);
+        if (pointerAt && Math.hypot(p.x - pointerAt.x, p.y - pointerAt.y) >= 2) pointerArmed = true;
+        pointerAt = p;
+        return pointerArmed;
+    }
+    function keyboardTakes() { pointerArmed = false; pointerAt = null; }
+
     function hide() {
         if (listening) cancelVoice();
         stopAnswer();
@@ -564,7 +616,7 @@ emoji: "Find an emoji…   party, heart, thumbs",
 
     // ---- emoji, home controls -----------------------------------------------
     readonly property string bin: home + "/.local/bin"
-property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
+    property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
     property var lightNames: []     // [[name, "#hex" | "profile" | "on" | "off"], ...] from `lights list`
     property bool haveTv: false
     property bool haveNas: false
@@ -660,6 +712,75 @@ property var emojis: []         // [[emoji, name, keywords], ...] from launcher-
         return { title: w.title, sub: "Window · " + (w.icon || "app") + (w.desk ? " · " + w.desk : ""),
                  icon: w.icon || "", glyph: "\u{F05AF}", match: s, rank: s, window: w.id };
     }
+    // A recent file or folder: Enter opens it (folders in Dolphin), Shift+Enter
+    // shows a file in its folder.
+    function fileItem(f, s) {
+        const name = f.path.split("/").pop() || f.path;
+        const parent = tilde(f.path.slice(0, f.path.length - name.length - 1) || "/");
+        const days = (Date.now() / 1000 - f.t) / 86400;
+        const ext = (name.match(/\.([^.]+)$/) || ["", ""])[1].toLowerCase();
+        const icon = f.dir ? "folder"
+            : /^(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif)$/.test(ext) ? "image-x-generic"
+            : /^(mp4|mkv|webm|mov|avi)$/.test(ext) ? "video-x-generic"
+            : /^(mp3|flac|ogg|opus|wav|m4a)$/.test(ext) ? "audio-x-generic"
+            : ext === "pdf" ? "application-pdf"
+            : /^(zip|tar|gz|xz|zst|7z|rar)$/.test(ext) ? "package-x-generic"
+            : "text-x-generic";
+        return { title: name, sub: (f.dir ? "Folder · " : "File · ") + parent, icon: icon,
+                 glyph: f.dir ? "\u{F024B}" : "\u{F0214}", file: f.path, dir: f.dir,
+                 match: s, rank: 0.85 * s + 4 * Math.log(1 + f.score) + (days < 1 ? 6 : days < 7 ? 3 : 0) };
+    }
+
+    // Which characters of `t` the query matched, by the same rules as score():
+    // a prefix, a word start, initials, a substring, or letters within a word.
+    function matchIdx(q, t) {
+        if (!q || !t) return null;
+        const tl = t.toLowerCase(), range = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
+        if (tl.startsWith(q)) return range(0, q.length);
+        const words = [], re = /[^\s\-_.]+/g;
+        let m;
+        while ((m = re.exec(tl))) words.push([m.index, m[0]]);
+        for (const [p, w] of words)
+            if (w.startsWith(q)) return range(p, p + q.length);
+        if (q.length > 1 && words.map(w => w[1][0]).join("").startsWith(q))
+            return words.slice(0, q.length).map(w => w[0]);
+        const i = tl.indexOf(q);
+        if (i >= 0) return range(i, i + q.length);
+        for (const [p, w] of words) {
+            const idx = [];
+            for (let j = 0; j < w.length && idx.length < q.length; j++)
+                if (w[j] === q[idx.length]) idx.push(p + j);
+            if (idx.length === q.length) return idx;
+        }
+        return null;
+    }
+    // `t` as styled text with the matched characters bold, in the mode's color
+    function markup(t, q) {
+        const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const idx = matchIdx(q, t);
+        if (!idx || !idx.length) return esc(t);
+        const on = new Set(idx), col = Qt.lighter(cTint, 1.3).toString();
+        let s = "", run = "";
+        for (let k = 0; k <= t.length; k++) {
+            if (k < t.length && on.has(k)) { run += t[k]; continue; }
+            if (run) { s += "<font color=\"" + col + "\"><b>" + esc(run) + "</b></font>"; run = ""; }
+            if (k < t.length) s += esc(t[k]);
+        }
+        return s;
+    }
+    // What Enter does on a row, for its chip ("" = nothing, no chip)
+    function enterLabel(it) {
+        if (!it) return "";
+        if (it.claudeAsk) return !arg ? "" : answer && answerFor === arg && !answering ? "Copy" : answering ? "" : "Ask";
+        if (it.setQuery) return "Go";
+        if (it.copy) return "Copy";
+        if (it.calc) return calcOut ? "Copy" : "";
+        if (it.entry || it.file) return "Open";
+        if (it.window) return "Switch";
+        if (it.cmd) return mode === "sessions" ? "Resume" : mode === "run" ? "Run" : it.histKey ? "Play" : "Run";
+        return "";
+    }
+
     function gameItem(g, s) {
         const h = history[g.id];
         return { title: g.title, sub: "Game · " + g.sub, icon: g.iconFile || g.icon, glyph: "\u{F02B4}",
@@ -677,6 +798,26 @@ property var emojis: []         // [[emoji, name, keywords], ...] from launcher-
                                     sub: "Windows", glyph: "\u{F05AF}" });
         return out;
     }
+    // Run: what you type (top), then commands run from here before, newest
+    // first, filtered by what you've typed. With the box empty Enter re-runs
+    // the newest; Shift+Enter on a past command puts it in the box to edit.
+    function runItem(c, sub) {
+        return { title: c, sub: sub, glyph: "\u{F018D}", accent: true,
+                 cmd: ["kitty", "--hold", "sh", "-c", c], histKey: "run:" + c, runCmd: c };
+    }
+    function runResults() {
+        const q = arg.toLowerCase();
+        const past = Object.keys(history).filter(k => k.startsWith("run:"))
+                           .map(k => ({ c: k.slice(4), n: history[k].n, t: history[k].t }))
+                           .filter(p => p.c !== arg && (!q || p.c.toLowerCase().includes(q) || score(q, p.c) >= 30))
+                           .sort((a, b) => b.t - a.t)
+                           .slice(0, arg ? maxRows - 1 : maxRows)
+                           .map(p => Object.assign(runItem(p.c, ago(p.t) + (p.n > 1 ? " · " + p.n + " runs" : "")),
+                                                   { accent: false, past: true }));
+        if (arg) return [runItem(arg, "Run in kitty")].concat(past);
+        return past.length ? past : [{ title: "Run a command…", sub: "Run in kitty", glyph: "\u{F018D}", accent: true }];
+    }
+
     function sessionResults() {
         const q = arg.toLowerCase();
         const out = [];
@@ -730,7 +871,7 @@ property var emojis: []         // [[emoji, name, keywords], ...] from launcher-
         return out;
     }
 
-function emojiResults() {
+    function emojiResults() {
         if (!emojis.length) {
             if (!emojiProc.running) emojiProc.running = true;
             return [{ title: "Finding the emoji…", sub: "Emoji", glyph: "\u{F01F5}" }];
@@ -746,7 +887,7 @@ function emojiResults() {
             else s = Math.max(score(q, name), 0.7 * Math.max(0, ...kw.split(" ").map(k => score(q, k))));
             if (s <= 0) continue;
             out.push({ title: name, sub: kw.split(" ").slice(0, 6).join(", "), emoji: e, match: s, rank: s + (q ? used / 2 : 0) + (1 - i / emojis.length),
-                       paste: ["--text", e], pasteHint: true });
+                       copy: e });
         }
         if (q && out.some(r => r.match >= 55)) for (let i = out.length - 1; i >= 0; i--) if (out[i].match < 40) out.splice(i, 1);
         out.sort((a, b) => b.rank - a.rank);
@@ -767,7 +908,7 @@ function emojiResults() {
         { title: "Log Out", sub: "System", glyph: "\u{F0343}", words: "log out logout sign out",
           cmd: ["qdbus6", "org.kde.LogoutPrompt", "/LogoutPrompt", "promptLogout"] },
         // these switch the launcher into a mode instead of running anything
-{ title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
+        { title: "Emoji", sub: "Launcher · or type  : ", glyph: "\u{F01F5}",
           words: "emoji emoticon smiley", setQuery: ":" },
         { title: "Windows", sub: "Launcher · or type  w ", glyph: "\u{F05AF}",
           words: "windows switch window task switcher", setQuery: "w " },
@@ -801,23 +942,25 @@ function emojiResults() {
         return best > 0 ? Math.max(5, best) : 0;
     }
 
-    // Usage bonus: KDE's decaying launch score (firefox ~290 -> +34,
-    // a weekly app ~10 -> +14) plus a little for launches from here.
+    // Usage bonus from recent launches (daily firefox ~130 -> +29, a few
+    // times a week ~5 -> +11). Launches from here are in it too (recordLaunch),
+    // so the launcher's own history no longer adds to apps (games still use it).
     function frecency(id) {
-        let b = 6 * Math.log(1 + (kdeUsage[id] || 0));
-        const h = history[id];
-        if (h) {
-            const days = (Date.now() - h.t) / 86400000;
-            b += Math.min(10, h.n) * (days < 1 ? 1 : days < 7 ? 0.6 : 0.3);
-        }
-        return b;
+        return 6 * Math.log(1 + (kdeUsage[id] || 0));
+    }
+    // Tell KDE an app was launched, as Kickoff does, so it counts toward
+    // "most used" here and in Kickoff's frequently used.
+    function recordLaunch(id) {
+        Quickshell.execDetached(["busctl", "--user", "call", "org.kde.ActivityManager", "/ActivityManager/Resources",
+                                 "org.kde.ActivityManager.Resources", "RegisterResourceEvent", "susu",
+                                 "org.kde.plasma.kicker", "0", "applications:" + id + ".desktop", "0"]);
     }
 
     readonly property string mode: query.startsWith("?") ? "claude"
                                    : query.startsWith("=") ? "calc"
                                    : query.startsWith(">") ? "run"
                                    : query.startsWith(":") ? "emoji"
-: query.startsWith("w ") ? "windows"
+                                   : query.startsWith("w ") ? "windows"
                                    : query.startsWith("c ") ? "sessions" : "apps"
     readonly property string arg: mode === "apps" ? query.trim() : query.slice(1).trim()
 
@@ -849,14 +992,9 @@ function emojiResults() {
                          glyph: "\u{F06A9}", accent: true, claudeAsk: true }];
             return;
         }
-        if (mode === "run") {
-            results = [{ title: arg ? arg : "Run a command…", sub: "Run in kitty",
-                         glyph: "\u{F018D}", accent: true,
-                         cmd: arg ? ["kitty", "--hold", "sh", "-c", arg] : null }];
-            return;
-        }
+        if (mode === "run") { results = runResults(); return; }
         if (mode === "calc") { results = [calcItem()]; return; }
-if (mode === "emoji") { results = emojiResults(); return; }
+        if (mode === "emoji") { results = emojiResults(); return; }
         if (mode === "windows") { results = windowResults(); return; }
         if (mode === "sessions") { results = sessionResults(); return; }
 
@@ -894,6 +1032,18 @@ if (mode === "emoji") { results = emojiResults(); return; }
         for (const g of games) {
             const s = score(q, g.title);
             if (s > 0 && !appNames.has(g.title.toLowerCase())) out.push(gameItem(g, s));
+        }
+        // Recent files and folders on a clear match (word start or better),
+        // at most three, ranked a little under apps.
+        if (q.length >= 2) {
+            const fileRows = [];
+            for (const f of recentFiles) {
+                if (f.path === nasPath) continue;     // "nas" has its own row
+                const s = score(q, f.path.split("/").pop());
+                if (s >= 55) fileRows.push(fileItem(f, s));
+            }
+            fileRows.sort((a, b) => b.rank - a.rank);
+            out = out.concat(fileRows.slice(0, 3));
         }
         const winRows = [];
         for (const w of wins) {
@@ -1018,14 +1168,18 @@ if (mode === "emoji") { results = emojiResults(); return; }
     readonly property string footerLeft: listening ? (voxState === "recording" ? "Listening" : "Transcribing")
         : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
         : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
-: mode === "emoji" ? emojis.length + " emoji"
+        : mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
         : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
         : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
         : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
-    readonly property var footerHints: prefix && !arg && !listening && !answering
-                                       ? modeHints.concat([["⌫", "Back"]]) : modeHints
+    // The selected row's chip says what Enter does, so the footer drops its
+    // "↵" hint while one is showing (the answer panel has no rows, so it keeps it).
+    readonly property bool chipShown: !answerShown && !!enterLabel(results[sel])
+    readonly property var footerHints: (prefix && !arg && !listening && !answering
+                                        ? modeHints.concat([["⌫", "Back"]]) : modeHints)
+                                       .filter(h => h[0] !== "↵" || !chipShown)
     readonly property var modeHints: {
         if (listening) return [["Alt+Z", "Stop"], ["Esc", "Cancel"]];
         if (mode === "claude") {
@@ -1033,18 +1187,20 @@ if (mode === "emoji") { results = emojiResults(); return; }
             if (answer) return [["↵", "Copy"], ["⇧ ↵", "Continue in Claude Code"]];
             return [["↵", "Ask"], ["⇧ ↵", "Open in Claude Code"]];
         }
-        if (mode === "emoji") return [["↵", "Paste"], ["⇧ ↵", "Copy"]];
+        if (mode === "emoji") return [["↵", "Copy"]];
         if (mode === "calc" || (results[sel] && results[sel].calc)) return [["↵", "Copy"]];
-        if (mode === "run") return [["↵", "Run"]];
+        if (mode === "run") return results[sel] && results[sel].past ? [["↵", "Run"], ["⇧ ↵", "Edit"]] : [["↵", "Run"]];
         if (mode === "windows") return [["↵", "Switch"]];
         if (mode === "sessions") return [["↵", "Resume"]];
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
+        if (results[sel] && results[sel].file)
+            return results[sel].dir ? [["↵", "Open"], ["Esc", "Close"]] : [["↵", "Open"], ["⇧ ↵", "Show in folder"]];
         if (!arg) return [["?", "Ask"], ["w", "Windows"], ["c", "Sessions"]];
         return [["↵", "Open"], ["Esc", "Close"]];
     }
 
     // ---- run ----------------------------------------------------------------
-    // copyOnly (Shift+Enter): emoji rows copy without pasting
+    // copyOnly: Shift+Enter (Ask: continue in Claude Code; Run history: edit)
     function activate(i, copyOnly) {
         const it = results[i];
         if (!it || closeLater.running) { if (!it) card.nope(); return; }
@@ -1066,15 +1222,22 @@ if (mode === "emoji") { results = emojiResults(); return; }
             setQuery(it.setQuery);
             return;
         }
-        if (it.paste) {
-            Quickshell.execDetached([bin + "/launcher-paste"].concat(copyOnly ? ["--copy"] : [], it.paste));
+        if (it.past && copyOnly) {    // Shift+Enter on a past command: edit it first
+            setQuery("> " + it.runCmd);
+            return;
+        }
+        if (it.copy) {                // an emoji: onto the clipboard, then "Copied"
+            // and the primary selection too, so middle-click and Shift+Insert
+            // (what terminals paste) give the same emoji as Ctrl+V
+            Quickshell.execDetached(["wl-copy", "--", it.copy]);
+            Quickshell.execDetached(["wl-copy", "--primary", "--", it.copy]);
             if (it.emoji) {
                 const h = Object.assign({}, history), k = "emoji:" + it.emoji;
                 h[k] = { n: ((h[k] || {}).n || 0) + 1, t: Date.now() };
                 history = h;
                 historyFile.setText(JSON.stringify(h));
             }
-            launchOut(copyOnly, true, it.emoji);
+            launchOut(true, true, it.emoji);
             return;
         }
         if (it.calc) {
@@ -1084,10 +1247,13 @@ if (mode === "emoji") { results = emojiResults(); return; }
             // kstart hands the app to KIO, which puts it in its own systemd scope,
             // so restarting this service never takes your apps down with it.
             Quickshell.execDetached(["kstart", "--application", it.entry.id]);
+            recordLaunch(it.entry.id);
             const h = Object.assign({}, history);
             h[it.entry.id] = { n: ((h[it.entry.id] || {}).n || 0) + 1, t: Date.now() };
             history = h;
             historyFile.setText(JSON.stringify(h));
+        } else if (it.file) {
+            Quickshell.execDetached(copyOnly && !it.dir ? ["dolphin", "--select", it.file] : ["kde-open", it.file]);
         } else if (it.window) {
             Quickshell.execDetached(["busctl", "--user", "call", "org.kde.KWin", "/WindowsRunner",
                                      "org.kde.krunner1", "Run", "ss", it.window, ""]);
@@ -1594,6 +1760,7 @@ if (mode === "emoji") { results = emojiResults(); return; }
                                         font.pixelSize: 19
                                     }
                                     Keys.onPressed: (ev) => {
+                                        root.keyboardTakes();
                                         const n = root.results.length;
                                         const ctrl = ev.modifiers & Qt.ControlModifier;
                                         if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
@@ -1960,6 +2127,12 @@ if (mode === "emoji") { results = emojiResults(); return; }
                                     readonly property bool hero: !!row.modelData.calc && !!root.calcOut
                                     // pinned most-used apps are compact: smaller icon and title, no subtitle
                                     readonly property bool compact: !!row.modelData.pinned
+                                    // matched letters are marked where the title is something that
+                                    // was searched for (not the typed text itself: ask, run, calc)
+                                    readonly property bool marked: !!root.arg && !row.modelData.accent && !row.modelData.calc
+                                                                   && root.mode !== "claude"
+                                    readonly property string action: root.enterLabel(row.modelData)
+                                    readonly property bool chip: row.current && !!row.action
                                     height: hero ? 86 : compact ? 42 : 56
 
                                     // rows cascade in: a quick fade and slide, a little later each
@@ -1987,9 +2160,67 @@ if (mode === "emoji") { results = emojiResults(); return; }
 
                                     MouseArea {
                                         anchors.fill: parent
+                                        id: rowMouse
                                         hoverEnabled: true
-                                        onEntered: root.sel = row.index
-                                        onClicked: root.activate(row.index)
+                                        onEntered: if (root.pointerMoved(rowMouse, rowMouse.mouseX, rowMouse.mouseY)) root.sel = row.index
+                                        onPositionChanged: (mouse) => { if (root.pointerMoved(rowMouse, mouse.x, mouse.y)) root.sel = row.index; }
+                                        onClicked: { root.sel = row.index; root.activate(row.index); }
+                                    }
+                                    // What Enter does, on the selected row: a little parallelogram
+                                    // chip that slides in from the right with the highlight.
+                                    Item {
+                                        id: actChip
+                                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                                        width: actRow.implicitWidth + 20
+                                        height: 24
+                                        visible: !!row.action && opacity > 0
+                                        opacity: row.chip ? 1 : 0
+                                        transform: Translate { id: actShift; x: row.chip ? 0 : 12 }
+                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                                Connections {
+                                            target: row
+                                            function onChipChanged() {
+                                                if (!root.motion) return;
+                                                actSlide.to = row.chip ? 0 : 12;
+                                                actSlide.restart();
+                                            }
+                                        }
+                                        NumberAnimation { id: actSlide; target: actShift; property: "x"; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                                        Shape {
+                                            anchors.fill: parent
+                                            preferredRendererType: Shape.CurveRenderer
+                                            ShapePath {
+                                                fillColor: root.tint(root.cTint, 0.22)
+                                                strokeColor: root.tint(root.cTint, 0.4)
+                                                strokeWidth: 1
+                                                PathSvg {
+                                                    path: root.paraPath(root.slant * actChip.height / 2 + 0.5, 0.5,
+                                                                        actChip.width - root.slant * actChip.height - 1, actChip.height - 1,
+                                                                        root.slant, 6)
+                                                }
+                                            }
+                                        }
+                                        Row {
+                                            id: actRow
+                                            anchors.centerIn: parent
+                                            spacing: 5
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "\u21B5"
+                                                color: Qt.lighter(root.cTint, 1.3)
+                                                font.family: root.uiFont
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: row.action
+                                                color: Qt.lighter(root.cTint, 1.3)
+                                                font.family: root.uiFont
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                        }
                                     }
                                     // divider between the pinned most-used apps and A–Z
                                     Rectangle {
@@ -2000,6 +2231,8 @@ if (mode === "emoji") { results = emojiResults(); return; }
                                     // "Most used" / "All apps", small and muted at the right of a section's first row
                                     Text {
                                         visible: !!row.modelData.caption
+                                        opacity: row.chip ? 0 : 1      // the chip takes its place on the selected row
+                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 120 } }
                                         anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
                                         text: (row.modelData.caption || "").toUpperCase()
                                         color: root.cMuted
@@ -2049,13 +2282,15 @@ if (mode === "emoji") { results = emojiResults(); return; }
                                     }
                                     Column {
                                         anchors { left: iconBox.right; leftMargin: row.compact ? 18 : 14
-                                                  right: parent.right; rightMargin: row.modelData.caption ? 110 : 16
+                                                  right: parent.right
+                                                  rightMargin: row.chip ? actChip.width + 26 : row.modelData.caption ? 110 : 16
                                                   verticalCenter: parent.verticalCenter }
                                         spacing: 1
                                         Text {
                                             width: parent.width
                                             id: titleText
-                                            text: row.modelData.title
+                                            textFormat: row.marked ? Text.StyledText : Text.PlainText
+                                            text: row.marked ? root.markup(row.modelData.title, root.arg.toLowerCase()) : row.modelData.title
                                             color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
                                             font.family: root.uiFont
                                             font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17
