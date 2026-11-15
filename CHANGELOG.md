@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.0 — 2026-11-15
+- Launcher: a Lock button joins Sleep / Shut down / Restart in the footer
+  (first in the row, locks at once via `loginctl lock-session`).
+
 ## 2.8.1 — 2026-11-15
 - Launcher: the Sleep / Shut down / Restart buttons get tooltips (a small
   bubble above the button after a short hover; the rightmost aligns right to

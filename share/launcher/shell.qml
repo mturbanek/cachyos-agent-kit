@@ -1177,12 +1177,13 @@ ShellRoot {
     }
 
     // ---- power --------------------------------------------------------------
-    // Sleep / Shut down / Restart buttons at the right of the apps footer.
-    // Sleep goes at once; the other two take a second click within 3 s (the
+    // Lock / Sleep / Shut down / Restart buttons at the right of the apps footer.
+    // Lock and Sleep go at once; the other two take a second click within 3 s (the
     // first arms it and the footer says so), so a stray click costs nothing.
     // Shut down / Restart go through ksmserver, which closes apps and saves
     // the session properly instead of systemd pulling the rug out.
     readonly property var powerActions: [
+        { kind: "lock",     icon: "system-lock-screen-symbolic", label: "Lock" },
         { kind: "sleep",    icon: "system-suspend-symbolic",  label: "Sleep" },
         { kind: "shutdown", icon: "system-shutdown-symbolic", label: "Shut down" },
         { kind: "reboot",   icon: "system-reboot-symbolic",   label: "Restart" }
@@ -1191,7 +1192,7 @@ ShellRoot {
     Timer { id: powerDisarm; interval: 3000; onTriggered: root.powerArmed = "" }
     function power(kind) {
         if (closeLater.running) return;
-        if (kind !== "sleep" && powerArmed !== kind) {
+        if ((kind === "shutdown" || kind === "reboot") && powerArmed !== kind) {
             powerArmed = kind;
             powerDisarm.restart();
             return;
@@ -1199,7 +1200,8 @@ ShellRoot {
         powerArmed = "";
         powerDisarm.stop();
         hide();
-        Quickshell.execDetached(kind === "sleep" ? ["systemctl", "suspend"]
+        Quickshell.execDetached(kind === "lock" ? ["loginctl", "lock-session"]
+            : kind === "sleep" ? ["systemctl", "suspend"]
             : ["qdbus6", "org.kde.Shutdown", "/Shutdown", kind === "reboot" ? "logoutAndReboot" : "logoutAndShutdown"]);
     }
     readonly property bool powerShown: mode === "apps" && !listening
@@ -2406,7 +2408,7 @@ ShellRoot {
                                         font.pixelSize: 13
                                     }
                                 }
-                                // Sleep / Shut down / Restart (apps mode; see power())
+                                // Lock / Sleep / Shut down / Restart (apps mode; see power())
                                 Row {
                                     id: powerRow
                                     visible: root.powerShown
