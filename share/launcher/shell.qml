@@ -400,7 +400,6 @@ ShellRoot {
         closeLater.stop();
         clearAnswer();
         powerArmed = "";
-        powerHover = "";
         launched = false;
         copied = false;
         greeting = pickGreeting();
@@ -1189,7 +1188,6 @@ ShellRoot {
         { kind: "reboot",   icon: "system-reboot-symbolic",   label: "Restart" }
     ]
     property string powerArmed: ""
-    property string powerHover: ""
     Timer { id: powerDisarm; interval: 3000; onTriggered: root.powerArmed = "" }
     function power(kind) {
         if (closeLater.running) return;
@@ -1208,7 +1206,6 @@ ShellRoot {
 
     // ---- footer -------------------------------------------------------------
     readonly property string footerLeft: powerArmed ? (powerArmed === "reboot" ? "Click again to restart" : "Click again to shut down")
-        : powerShown && powerHover ? powerActions.find(a => a.kind === powerHover).label
         : listening ? (voxState === "recording" ? "Listening" : "Transcribing")
         : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
         : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
@@ -2427,6 +2424,7 @@ ShellRoot {
                                         Rectangle {
                                             id: pbtn
                                             required property var modelData
+                                            required property int index
                                             readonly property bool armed: root.powerArmed === modelData.kind
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: 26; height: 24; radius: 6
@@ -2449,12 +2447,48 @@ ShellRoot {
                                                 NumberAnimation { to: 1.08; duration: 300; easing.type: Easing.OutQuad }
                                                 NumberAnimation { to: 1; duration: 300; easing.type: Easing.InQuad }
                                             }
+                                            // tooltip: a small bubble above the button after a short hover.
+                                            // The last one aligns right so it stays inside the card.
+                                            Rectangle {
+                                                id: tip
+                                                readonly property bool on: tipDelay.done && pArea.containsMouse && !pbtn.armed
+                                                z: 10
+                                                width: tipText.implicitWidth + 16
+                                                height: 22
+                                                radius: 5
+                                                x: pbtn.index === root.powerActions.length - 1 ? pbtn.width - width
+                                                                                               : (pbtn.width - width) / 2
+                                                y: -height - 6 + (on ? 0 : 4)
+                                                color: Qt.rgba(0.04, 0.05, 0.06, 0.95)
+                                                border.width: 1
+                                                border.color: root.tint(root.cFg, 0.14)
+                                                opacity: on ? 1 : 0
+                                                visible: opacity > 0
+                                                Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 120 } }
+                                                Behavior on y { enabled: root.motion; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                                Text {
+                                                    id: tipText
+                                                    anchors.centerIn: parent
+                                                    text: pbtn.modelData.label
+                                                    color: root.cFg
+                                                    font.family: root.uiFont
+                                                    font.pixelSize: 12
+                                                }
+                                                Timer {
+                                                    id: tipDelay
+                                                    property bool done: false
+                                                    interval: 350
+                                                    onTriggered: done = true
+                                                }
+                                            }
                                             MouseArea {
                                                 id: pArea
                                                 anchors.fill: parent
                                                 hoverEnabled: true
-                                                onContainsMouseChanged: root.powerHover = containsMouse ? pbtn.modelData.kind
-                                                                        : root.powerHover === pbtn.modelData.kind ? "" : root.powerHover
+                                                onContainsMouseChanged: {
+                                                    tipDelay.done = false;
+                                                    if (containsMouse) tipDelay.restart(); else tipDelay.stop();
+                                                }
                                                 onClicked: root.power(pbtn.modelData.kind)
                                             }
                                         }

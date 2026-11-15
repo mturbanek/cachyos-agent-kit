@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.1 — 2026-11-15
+- Launcher: the Sleep / Shut down / Restart buttons get tooltips (a small
+  bubble above the button after a short hover; the rightmost aligns right to
+  stay inside the card). The footer no longer echoes the hovered name.
+
 ## 2.8.0 — 2026-11-15
 - Launcher: Sleep, Shut down and Restart buttons at the right of the footer
   in apps mode. Sleep suspends at once; Shut down and Restart need a second
