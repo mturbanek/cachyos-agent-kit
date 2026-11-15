@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0 — 2026-11-15
+- Launcher: Sleep, Shut down and Restart buttons at the right of the footer
+  in apps mode. Sleep suspends at once; Shut down and Restart need a second
+  click within 3 s (the button glows red and the footer says "Click again…").
+  They go through ksmserver (`org.kde.Shutdown`), so apps close and the
+  session is saved as with Plasma's own menu.
+
 ## 2.7.2 — 2026-11-15
 - Launcher: Claude session titles get matched-letter highlighting like every
   other list (they were skipped along with the typed-text rows). The typed

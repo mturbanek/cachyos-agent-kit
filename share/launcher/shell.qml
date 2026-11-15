@@ -399,6 +399,8 @@ ShellRoot {
     function show(text) {
         closeLater.stop();
         clearAnswer();
+        powerArmed = "";
+        powerHover = "";
         launched = false;
         copied = false;
         greeting = pickGreeting();
@@ -1175,8 +1177,39 @@ ShellRoot {
         }
     }
 
+    // ---- power --------------------------------------------------------------
+    // Sleep / Shut down / Restart buttons at the right of the apps footer.
+    // Sleep goes at once; the other two take a second click within 3 s (the
+    // first arms it and the footer says so), so a stray click costs nothing.
+    // Shut down / Restart go through ksmserver, which closes apps and saves
+    // the session properly instead of systemd pulling the rug out.
+    readonly property var powerActions: [
+        { kind: "sleep",    icon: "system-suspend-symbolic",  label: "Sleep" },
+        { kind: "shutdown", icon: "system-shutdown-symbolic", label: "Shut down" },
+        { kind: "reboot",   icon: "system-reboot-symbolic",   label: "Restart" }
+    ]
+    property string powerArmed: ""
+    property string powerHover: ""
+    Timer { id: powerDisarm; interval: 3000; onTriggered: root.powerArmed = "" }
+    function power(kind) {
+        if (closeLater.running) return;
+        if (kind !== "sleep" && powerArmed !== kind) {
+            powerArmed = kind;
+            powerDisarm.restart();
+            return;
+        }
+        powerArmed = "";
+        powerDisarm.stop();
+        hide();
+        Quickshell.execDetached(kind === "sleep" ? ["systemctl", "suspend"]
+            : ["qdbus6", "org.kde.Shutdown", "/Shutdown", kind === "reboot" ? "logoutAndReboot" : "logoutAndShutdown"]);
+    }
+    readonly property bool powerShown: mode === "apps" && !listening
+
     // ---- footer -------------------------------------------------------------
-    readonly property string footerLeft: listening ? (voxState === "recording" ? "Listening" : "Transcribing")
+    readonly property string footerLeft: powerArmed ? (powerArmed === "reboot" ? "Click again to restart" : "Click again to shut down")
+        : powerShown && powerHover ? powerActions.find(a => a.kind === powerHover).label
+        : listening ? (voxState === "recording" ? "Listening" : "Transcribing")
         : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
         : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
         : mode === "emoji" ? emojis.length + " emoji"
@@ -2376,8 +2409,60 @@ ShellRoot {
                                         font.pixelSize: 13
                                     }
                                 }
+                                // Sleep / Shut down / Restart (apps mode; see power())
                                 Row {
-                                    anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter
+                                    id: powerRow
+                                    visible: root.powerShown
+                                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter
+                                              verticalCenterOffset: 3 }
+                                    spacing: 2
+                                    Rectangle {   // divider from the key hints
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 1; height: 16
+                                        color: root.tint(root.cFg, 0.12)
+                                    }
+                                    Item { width: 6; height: 1 }
+                                    Repeater {
+                                        model: root.powerActions
+                                        Rectangle {
+                                            id: pbtn
+                                            required property var modelData
+                                            readonly property bool armed: root.powerArmed === modelData.kind
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 26; height: 24; radius: 6
+                                            color: armed ? root.tint(root.cRec, 0.35)
+                                                 : pArea.containsMouse ? root.tint(root.cFg, 0.10) : "transparent"
+                                            border.width: armed ? 1 : 0
+                                            border.color: root.cRec
+                                            Behavior on color { enabled: root.motion; ColorAnimation { duration: 140 } }
+                                            IconImage {
+                                                anchors.centerIn: parent
+                                                implicitSize: 16
+                                                source: Quickshell.iconPath(pbtn.modelData.icon, "system-shutdown")
+                                                opacity: pbtn.armed || pArea.containsMouse ? 1 : 0.6
+                                            }
+                                            // armed: a gentle pulse until the 3 s run out
+                                            SequentialAnimation on scale {
+                                                running: pbtn.armed && root.motion
+                                                loops: Animation.Infinite
+                                                onRunningChanged: if (!running) pbtn.scale = 1
+                                                NumberAnimation { to: 1.08; duration: 300; easing.type: Easing.OutQuad }
+                                                NumberAnimation { to: 1; duration: 300; easing.type: Easing.InQuad }
+                                            }
+                                            MouseArea {
+                                                id: pArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onContainsMouseChanged: root.powerHover = containsMouse ? pbtn.modelData.kind
+                                                                        : root.powerHover === pbtn.modelData.kind ? "" : root.powerHover
+                                                onClicked: root.power(pbtn.modelData.kind)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row {
+                                    anchors { right: root.powerShown ? powerRow.left : parent.right
+                                              rightMargin: root.powerShown ? 12 : 10; verticalCenter: parent.verticalCenter
                                               verticalCenterOffset: 3 }
                                     spacing: 14
                                     Repeater {
