@@ -815,7 +815,7 @@ ShellRoot {
                            .slice(0, arg ? maxRows - 1 : maxRows)
                            .map(p => Object.assign(runItem(p.c, ago(p.t) + (p.n > 1 ? " · " + p.n + " runs" : "")),
                                                    { accent: false, past: true }));
-        if (arg) return [runItem(arg, "Run in kitty")].concat(past);
+        if (arg) return [Object.assign(runItem(arg, "Run in kitty"), { literal: true })].concat(past);
         return past.length ? past : [{ title: "Run a command…", sub: "Run in kitty", glyph: "\u{F018D}", accent: true }];
     }
 
@@ -2162,9 +2162,10 @@ ShellRoot {
                                     // pinned most-used apps are compact: smaller icon and title, no subtitle
                                     readonly property bool compact: !!row.modelData.pinned
                                     // matched letters are marked where the title is something that
-                                    // was searched for (not the typed text itself: ask, run, calc)
-                                    readonly property bool marked: !!root.arg && !row.modelData.accent && !row.modelData.calc
-                                                                   && root.mode !== "claude"
+                                    // was searched for, not the typed text itself (ask, calc, and
+                                    // the typed command in Run, flagged `literal`)
+                                    readonly property bool marked: !!root.arg && !row.modelData.literal && !row.modelData.calc
+                                                                   && !row.modelData.claudeAsk && root.mode !== "claude"
                                     readonly property string action: root.enterLabel(row.modelData)
                                     readonly property bool chip: row.current && !!row.action
                                     height: hero ? 86 : compact ? 42 : 56

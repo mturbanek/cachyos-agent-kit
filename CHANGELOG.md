@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.2 — 2026-11-15
+- Launcher: Claude session titles get matched-letter highlighting like every
+  other list (they were skipped along with the typed-text rows). The typed
+  command in Run is flagged `literal` and stays plain.
+
 ## 2.7.1 — 2026-11-15
 - Launcher: past commands in Run mode get the green terminal icon too (they
   were white).
