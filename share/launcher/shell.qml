@@ -1490,6 +1490,11 @@ ShellRoot {
     readonly property bool powerShown: mode === "apps" && !listening
 
     // ---- footer -------------------------------------------------------------
+    // a shortcut as it's shown in a footer chip: modifiers and keys as compact symbols
+    function keyLabel(k) {
+        const m = { "Tab": "\u21E5", "Esc": "esc", "Alt+Z": "alt Z" };
+        return k.split(" ").map(p => m[p] || p).join("");
+    }
     readonly property string footerLeft: powerArmed ? (powerArmed === "reboot" ? "Click again to restart" : "Click again to shut down")
         : listening ? (voxState === "recording" ? "Listening" : "Transcribing")
         : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
@@ -3084,34 +3089,36 @@ ShellRoot {
                                     Repeater {
                                         model: root.footerHints
                                         Row {
+                                            id: hintRow
                                             required property var modelData
                                             spacing: 6
-                                            Repeater {
-                                                model: modelData[0].split(" ")
-                                                Rectangle {
-                                                    required property var modelData
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    width: Math.max(20, keyText.implicitWidth + 10)
-                                                    height: 20
-                                                    radius: 5
-                                                    color: root.tint(root.cFg, 0.07)
-                                                    border.width: 1
-                                                    border.color: root.tint(root.cFg, 0.12)
-                                                    Rectangle {   // keycap lip
-                                                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 1 }
-                                                        height: 2; radius: 1
-                                                        color: root.tint("#000000", 0.25)
+                                            // one flat chip per shortcut, slanted like the card and
+                                            // the row's action chip (no keycap border or lip)
+                                            Item {
+                                                id: keyChip
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                readonly property real k: root.slant
+                                                width: keyText.implicitWidth + 14 + k * height
+                                                height: 18
+                                                Shape {
+                                                    anchors.fill: parent
+                                                    preferredRendererType: Shape.CurveRenderer
+                                                    ShapePath {
+                                                        fillColor: root.tint(root.cFg, 0.10)
+                                                        strokeColor: "transparent"
+                                                        PathSvg { path: root.paraPath(keyChip.k * keyChip.height, 0, keyChip.width - keyChip.k * keyChip.height,
+                                                                                      keyChip.height, keyChip.k, 4) }
                                                     }
-                                                    Text {
-                                                        id: keyText
-                                                        anchors.centerIn: parent
-                                                        anchors.verticalCenterOffset: -1
-                                                        text: modelData
-                                                        color: root.cFg
-                                                        font.family: root.uiFont
-                                                        font.pixelSize: 12
-                                                        font.weight: Font.DemiBold
-                                                    }
+                                                }
+                                                Text {
+                                                    id: keyText
+                                                    anchors.centerIn: parent
+                                                    text: root.keyLabel(hintRow.modelData[0])
+                                                    color: root.tint(root.cFg, 0.82)
+                                                    font.family: root.uiFont
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.DemiBold
+                                                    font.letterSpacing: 0.3
                                                 }
                                             }
                                             Text {

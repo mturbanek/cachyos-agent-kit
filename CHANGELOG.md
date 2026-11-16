@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.12.2 — 2026-11-16
+- Launcher: footer key hints restyled. The 3D keycaps (border, dark lip, one
+  cap per key) are now one flat chip per shortcut, slanted like the card and
+  the row's action chip, with compact symbols: ⇥ for Tab, ⇧⇥, ⇧↵, esc.
+
 ## 2.12.1 — 2026-11-15
 - Launcher: the peek drawer never reaches past the card. On a short card
   (one result) it uses all but 8 px top and bottom, centred, instead of a
