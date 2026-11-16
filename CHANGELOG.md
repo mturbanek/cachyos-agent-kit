@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.10.2 — 2026-11-15
+- Launcher, Files: clicking a folder (or Enter) goes into it instead of
+  opening Dolphin; Shift+Enter opens it in Dolphin. The mouse's Back button
+  goes up a level, so folders can be walked with the mouse alone.
+
 ## 2.10.1 — 2026-11-15
 - Launcher: fix an invisible, input-eating launcher after a restart. The
   window could come up hidden (a `systemctl restart` racing Quickshell's own

@@ -12,7 +12,8 @@
 //   w text      open windows (KWin's window runner); Enter switches to it
 //   (games from Steam and Faugus show up in the app search too)
 //   c text      recent Claude Code sessions; Enter resumes one in its folder
-//   ~/ or /     walk folders: Tab into, Shift+Tab up, Enter opens
+//   ~/ or /     walk folders: Enter/click/Tab into, Shift+Tab or mouse Back up,
+//               Shift+Enter opens in Dolphin
 //   (files and folders under ~ by name, and app actions like "firefox
 //   private", show up in the app search; Shift+Enter on an app lists its actions)
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
@@ -325,8 +326,9 @@ ShellRoot {
 
     // ---- files: walk folders by typing a path --------------------------------
     // A query starting with ~/ or / lists that folder, filtered by what follows
-    // the last slash. Tab goes into the selected folder (or fills in a file
-    // name), Shift+Tab or Backspace after a slash goes up a level; each move
+    // the last slash. Enter, a click or Tab goes into the selected folder (Tab
+    // on a file fills in its name); Shift+Tab, Backspace after a slash or the
+    // mouse's Back button goes up a level; Shift+Enter opens it in Dolphin. Each move
     // slides like a mode switch. Listings are cached until the launcher closes.
     property var dirCache: ({})     // real path -> [{ name, dir, t }] or { missing: true }
     property string dirWant: ""     // the folder the current query wants listed
@@ -929,6 +931,7 @@ ShellRoot {
         if (it.setQuery) return "Go";
         if (it.copy) return "Copy";
         if (it.calc) return calcOut ? "Copy" : "";
+        if (it.dir && mode === "files") return "Into";
         if (it.entry || it.file || it.action) return "Open";
         if (it.window) return "Switch";
         if (it.cmd) return mode === "sessions" ? "Resume" : mode === "run" ? "Run" : it.histKey ? "Play" : "Run";
@@ -1465,9 +1468,9 @@ ShellRoot {
         if (mode === "files") {
             const it = results[sel], up = !splitPath(query)[1] && realDir(splitPath(query)[0]) !== "/";
             const h = [];
-            if (it && it.file) h.push(["Tab", it.dir ? "Into" : "Fill in"]);
+            if (it && it.file && !it.dir) h.push(["Tab", "Fill in"]);
             h.push(["⇧ Tab", "Up"]);
-            if (it && it.file) h.push(it.dir ? ["↵", "Open"] : ["⇧ ↵", "Show in folder"]);
+            if (it && it.file) h.push(["⇧ ↵", it.dir ? "Open in Dolphin" : "Show in folder"]);
             return h;
         }
         if (results[sel] && results[sel].entry && results[sel].entry.actions.length)
@@ -1528,6 +1531,8 @@ ShellRoot {
             launchOut(true, true, it.emoji);
             return;
         }
+        // Files: a folder goes in (click or Enter); Shift+Enter opens it in Dolphin
+        if (mode === "files" && it.dir && !copyOnly) { pathInto(); return; }
         if (it.entry && copyOnly) {
             if (it.entry.actions.length) toggleActions(i);
             else card.nope();
@@ -1804,6 +1809,11 @@ ShellRoot {
 
                 // Mouse wheel over the card scrolls the results (the list itself
                 // isn't interactive, see `list`); the answer panel scrolls itself.
+                // Files: the mouse's Back button goes up a folder
+                TapHandler {
+                    acceptedButtons: Qt.BackButton
+                    onTapped: if (root.mode === "files") root.pathUp()
+                }
                 WheelHandler {
                     id: listWheel
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
