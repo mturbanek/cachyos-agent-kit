@@ -80,6 +80,7 @@ This endpoint is undocumented and may change.
 | `scr`, `down` | recent files and folders (KDE's history of what you opened in Dolphin, Gwenview, Spectacle…), up to 3 on a clear match; `Enter` opens, `Shift+Enter` shows a file in its folder |
 | `readme`, `boat ins` | any file or folder under `~` by name (hidden, git-ignored, Wine-prefix and game-install paths left out), from 3 letters; up to 3, in a **Files** section below everything else so they never push an app off the top |
 | `~/` or `/` | walks folders: the list is that folder, filtered by what you type after the last `/` (a leading `.` shows hidden ones); `Enter`, a click or `Tab` goes into the selected folder (`Tab` on a file fills in its name), `Shift+Tab`, `Backspace` right after a `/` or the mouse's Back button goes up, each move sliding like a mode switch; `Enter` opens a file, `Shift+Enter` opens a folder in Dolphin or shows a file there |
+| *(any file or folder row)* | a **peek panel** slides out beside the card at its slant: an image, a PDF's first page, a video frame, a text file's first lines or a folder's contents, with type, size and age underneath; click it to open (`bin/launcher-peek`; thumbnails cached in `~/.cache/agent-kit/peek`) |
 | `firefox private`, `steam lib` | app actions (the extra entries in an app's menu: New Private Window, Library, Capture Region…), as "app action" or by the action's name; `Shift+Enter` on an app lists its actions under it |
 | `Alt+Z` or the mic | speak instead of typing (with `voice/install.sh`) |
 

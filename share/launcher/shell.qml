@@ -14,6 +14,7 @@
 //   c text      recent Claude Code sessions; Enter resumes one in its folder
 //   ~/ or /     walk folders: Enter/click/Tab into, Shift+Tab or mouse Back up,
 //               Shift+Enter opens in Dolphin
+//   (a selected file or folder gets a peek panel beside the card: preview + details)
 //   (files and folders under ~ by name, and app actions like "firefox
 //   private", show up in the app search; Shift+Enter on an app lists its actions)
 //   lock / sleep / restart / shut down / log out   are searchable too, and so
@@ -419,6 +420,57 @@ ShellRoot {
         if (dirCache[d] || !motion) { goQuery(q, dir); return; }
         pendingNav = { q: q, dir: dir };
         listDir(d);
+    }
+
+    // ---- peek: a preview of the selected file or folder ------------------------
+    // Beside the card, at its slant: an image or a PDF's first page or a
+    // video frame, a text file's first lines, a folder's contents, or just
+    // the details. bin/launcher-peek describes the file (JSON); it runs a
+    // moment after the selection settles, one at a time, newest wins.
+    property var peek: null             // launcher-peek's answer, plus .path
+    property string peekWant: ""
+    readonly property var peekItem: shown && !answerShown && !listening && results[sel] && results[sel].file
+                                    ? results[sel] : null
+    // stays out while you move from file to file (old preview until the new one lands)
+    readonly property bool peekVisible: !!peekItem && !!peek && peek.kind !== "missing"
+    onPeekItemChanged: peekDelay.restart()
+    Timer { id: peekDelay; interval: 90; onTriggered: root.loadPeek() }
+    function loadPeek() {
+        const p = peekItem ? peekItem.file : "";
+        peekWant = p;
+        if (!p || (peek && peek.path === p) || peekProc.running) return;
+        peekProc.path = p;
+        peekProc.command = [bin + "/launcher-peek", p];
+        peekProc.running = true;
+    }
+    Process {
+        id: peekProc
+        property string path: ""
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const d = JSON.parse(this.text);
+                    d.path = peekProc.path;
+                    root.peek = d;
+                } catch (e) {}
+            }
+        }
+        onExited: if (root.peekWant && (!root.peek || root.peek.path !== root.peekWant)) root.loadPeek()
+    }
+    function fileUrl(p) { return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F"); }
+    function humanSize(b) {
+        const u = ["B", "KB", "MB", "GB", "TB"];
+        let i = 0;
+        while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+        return (i && b < 10 ? b.toFixed(1) : Math.round(b)) + " " + u[i];
+    }
+    function peekInfo(d) {
+        if (!d) return "";
+        if (d.kind === "dir") return d.count + (d.count === 1 ? " item" : " items") + " · " + ago(d.t * 1000);
+        const ext = (d.path.match(/\.([^./]+)$/) || ["", ""])[1].toUpperCase();
+        const what = d.kind === "image" ? (ext || "Image") + " image" : d.kind === "pdf" ? "PDF"
+                   : d.kind === "video" ? (ext || "Video") + " video" : ext ? ext + " file" : d.kind === "text" ? "Text" : "File";
+        return what + " · " + humanSize(d.size) + " · " + ago(d.t * 1000);
     }
 
     // ---- whimsy -------------------------------------------------------------
@@ -1598,7 +1650,27 @@ ShellRoot {
         // Frosted glass: the compositor blurs whatever is behind the card.
         // Regions are only rectangles, so the slanted card is blurred as a stack
         // of thin strips, each shifted along the lean (corners rounded too).
-        BackgroundEffect.blurRegion: Region { regions: blurStrips.instances }
+        BackgroundEffect.blurRegion: Region { regions: blurStrips.instances.concat(peekStrips.instances) }
+        // the peek panel, the same way (see peekPane)
+        Variants {
+            id: peekStrips
+            model: Array.from({ length: 80 }, (_, i) => i)
+            Region {
+                required property var modelData
+                readonly property real h: peekPane.ph
+                readonly property int step: Math.max(4, Math.ceil(h / 80))
+                readonly property real sy: modelData * step
+                readonly property real mid: Math.min(sy + step / 2, h)
+                readonly property real r: peekPane.radius
+                readonly property real corner: mid < r ? r - Math.sqrt(r * r - (r - mid) * (r - mid))
+                                             : mid > h - r ? r - Math.sqrt(r * r - (mid - h + r) * (mid - h + r)) : 0
+                readonly property bool on: card.opacity > 0.6 && peekPane.t > 0.6 && sy < h
+                x: Math.round(card.x + peekPane.x + peekPane.x0 - root.slant * mid + corner)
+                y: Math.round(card.y + sy)
+                width: on ? Math.round(peekPane.pw - 2 * corner) : 0
+                height: on ? Math.min(step, Math.ceil(h - sy)) : 0
+            }
+        }
         Variants {
             id: blurStrips
             model: Array.from({ length: 200 }, (_, i) => i)
@@ -1712,6 +1784,167 @@ ShellRoot {
                                                            - index * (ring.active ? 0.035 : 0.022))
                         PathSvg { path: box.outline(-((index + 1) * 3 - 1.5)) }
                     }
+                }
+            }
+
+            // Peek panel: to the right of the card, its left edge parallel to the
+            // card's right one; slides out from behind the card. Children sit on
+            // the slant like the card's rows (each shifted by lean(y)).
+            Item {
+                id: peekPane
+                readonly property real gap: 16
+                readonly property real pw: 400
+                readonly property real ph: Math.max(320, box.height)
+                readonly property real radius: 18
+                // top-left corner, card coordinates (the card's top-right + gap)
+                readonly property real x0: root.slant * root.slantRef + box.width + gap
+                function lean(y) { return -root.slant * y; }
+                property real t: root.peekVisible ? 1 : 0
+                Behavior on t {
+                    enabled: root.motion
+                    NumberAnimation { duration: root.peekVisible ? 300 : 160
+                                      easing.type: root.peekVisible ? Easing.OutBack : Easing.InCubic; easing.overshoot: 1.4 }
+                }
+                x: -(1 - t) * 48
+                visible: t > 0.01
+                opacity: Math.min(1, t * 1.5)
+                // a new file's preview fades in over the old one
+                property real fade: 1
+                Connections {
+                    target: root
+                    function onPeekChanged() { if (root.motion && peekPane.visible) peekFade.restart(); }
+                }
+                NumberAnimation { id: peekFade; target: peekPane; property: "fade"; from: 0.25; to: 1; duration: 200; easing.type: Easing.OutCubic }
+
+                Shape {
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: root.cBase
+                        strokeWidth: 1
+                        strokeColor: root.tint(root.cTint, 0.14)
+                        PathSvg { path: root.paraPath(peekPane.x0 + 0.5, 0.5, peekPane.pw - 1, peekPane.ph - 1, root.slant, peekPane.radius) }
+                    }
+                }
+                // click: the same as Enter on the row
+                MouseArea {
+                    x: peekPane.x0 - root.slant * peekPane.ph; width: peekPane.pw + root.slant * peekPane.ph
+                    height: peekPane.ph
+                    acceptedButtons: Qt.LeftButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.activate(root.sel, false)
+                }
+
+                readonly property var d: root.peek
+                readonly property real innerW: pw - 40
+                readonly property real bodyH: ph - 64
+                // image / pdf page / video frame
+                Image {
+                    id: peekImg
+                    readonly property string src: !peekPane.d ? "" : peekPane.d.kind === "image" ? root.fileUrl(peekPane.d.path)
+                                                  : peekPane.d.thumb ? root.fileUrl(peekPane.d.thumb) : ""
+                    visible: !!src
+                    source: src
+                    asynchronous: true
+                    cache: true
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: 800
+                    sourceSize.height: 800
+                    smooth: true; mipmap: true
+                    width: peekPane.innerW; height: peekPane.bodyH
+                    y: 20
+                    x: peekPane.x0 + 20 + peekPane.lean(y + height / 2)
+                    opacity: peekPane.fade
+                }
+                // text: the first lines
+                Text {
+                    visible: !!peekPane.d && peekPane.d.kind === "text"
+                    text: visible ? peekPane.d.lines.join("\n") : ""
+                    textFormat: Text.PlainText
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    lineHeight: 1.15
+                    color: root.tint(root.cFg, 0.78)
+                    clip: true
+                    width: peekPane.innerW; height: peekPane.bodyH
+                    y: 20
+                    x: peekPane.x0 + 20 + peekPane.lean(y + height / 2)
+                    opacity: peekPane.fade
+                }
+                // folder: what's in it
+                Column {
+                    visible: !!peekPane.d && peekPane.d.kind === "dir"
+                    y: 18
+                    spacing: 3
+                    opacity: peekPane.fade
+                    Repeater {
+                        model: peekPane.d && peekPane.d.kind === "dir" ? peekPane.d.entries : []
+                        Row {
+                            id: ent
+                            required property var modelData
+                            required property int index
+                            spacing: 8
+                            x: peekPane.x0 + 20 + peekPane.lean(18 + index * 22 + 10)
+                            visible: 18 + (index + 1) * 22 < peekPane.bodyH + 10
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: ent.modelData[0] === "d" ? "\u{F024B}" : "\u{F0214}"
+                                color: ent.modelData[0] === "d" ? root.cTint : root.cMuted
+                                font.family: root.glyphFont
+                                font.pixelSize: 15
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: peekPane.innerW - 30
+                                height: 19
+                                verticalAlignment: Text.AlignVCenter
+                                text: ent.modelData[1]
+                                color: root.cFg
+                                font.family: root.uiFont
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+                Text {
+                    readonly property int more: !peekPane.d || peekPane.d.kind !== "dir" ? 0
+                                                : peekPane.d.count - Math.min(peekPane.d.entries.length, Math.floor((peekPane.bodyH - 8) / 22))
+                    visible: more > 0
+                    text: "+ " + more + " more"
+                    y: peekPane.bodyH + 2
+                    x: peekPane.x0 + 20 + peekPane.lean(y)
+                    color: root.cMuted
+                    font.family: root.uiFont
+                    font.pixelSize: 12
+                }
+                Text {    // empty folder / unreadable / anything else: the icon, big
+                    readonly property bool bare: !!peekPane.d && (peekPane.d.kind === "other"
+                                                  || (peekPane.d.kind === "dir" && !peekPane.d.entries.length)
+                                                  || ((peekPane.d.kind === "pdf" || peekPane.d.kind === "video") && !peekPane.d.thumb))
+                    visible: bare
+                    text: peekPane.d && peekPane.d.kind === "dir" ? "\u{F0256}" : "\u{F0214}"
+                    color: root.tint(root.cFg, 0.35)
+                    font.family: root.glyphFont
+                    font.pixelSize: 84
+                    y: peekPane.bodyH / 2 - 40
+                    x: peekPane.x0 + peekPane.pw / 2 - 40 + peekPane.lean(y + 50)
+                }
+                // details along the bottom
+                Rectangle {
+                    y: peekPane.ph - 40
+                    x: peekPane.x0 + 16 + peekPane.lean(y)
+                    width: peekPane.pw - 32; height: 1
+                    color: root.tint(root.cFg, 0.07)
+                }
+                Text {
+                    y: peekPane.ph - 30
+                    x: peekPane.x0 + 20 + peekPane.lean(y + 10)
+                    width: peekPane.innerW
+                    text: root.peekInfo(peekPane.d)
+                    color: root.cMuted
+                    font.family: root.uiFont
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
                 }
             }
 

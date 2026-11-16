@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.11.0 — 2026-11-15
+- Launcher: **peek panel**. When a file or folder row is selected (Files
+  mode or file search results), a panel slides out beside the card at the
+  same slant, blurred like the card: an image, a PDF's first page, a video
+  frame, a text file's first lines, or a folder's contents, with type, size
+  and age underneath. It stays out while you move between files (the new
+  preview fades in), slides away on other rows, and a click opens the file.
+  New helper `bin/launcher-peek` describes a file as JSON; PDF and video
+  thumbnails (pdftoppm, ffmpegthumbnailer) are cached in
+  `~/.cache/agent-kit/peek` by path and mtime.
+
 ## 2.10.2 — 2026-11-15
 - Launcher, Files: clicking a folder (or Enter) goes into it instead of
   opening Dolphin; Shift+Enter opens it in Dolphin. The mouse's Back button
