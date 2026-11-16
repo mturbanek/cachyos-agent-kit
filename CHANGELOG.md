@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.12.0 — 2026-11-15
+- Launcher: the peek panel is now a **drawer** that pulls out of the card:
+  flush against the card's slanted right edge, square where it meets the
+  card and rounded outside, with a shadow in the seam. Opening, its outer
+  edge leads and the contents ride along behind a mask that ends at the
+  card's edge, so it slides out from under the card.
+- The drawer is sized to what it shows: one 22 px row per folder entry (and
+  "+ N more" when they don't all fit), the text's line count, or the
+  image's proportions, up to the card's height; it resizes smoothly as you
+  move between files. Fixes a long folder listing running past the panel
+  (the glyph font made rows taller than the space they were given).
+  `launcher-peek` counts a folder's entries without hidden ones.
+- Blur: card and drawer share one list of blur strips, and unused strips
+  fold onto a small patch inside the card instead of going to zero size
+  (a second list, or zero-size strips, left regions unblurred; 1 px
+  regions made KWin's blur fail to allocate framebuffers).
+
 ## 2.11.0 — 2026-11-15
 - Launcher: **peek panel**. When a file or folder row is selected (Files
   mode or file search results), a panel slides out beside the card at the

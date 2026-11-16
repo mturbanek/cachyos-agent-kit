@@ -8,7 +8,7 @@
  "thumb": "/abs/path.png" | "",        pdf and video: a cached first page / frame
  "lines": ["..."],                     text: the first lines
  "entries": [["d", "name"], ...],      dir: folders first, then files
- "count": 42}                          dir: everything in it, hidden included
+ "count": 42, "hidden": 3}             dir: what's in it, not counting hidden ones
 
 Thumbnails go to ~/.cache/agent-kit/peek, keyed by path and mtime, so a
 file is rendered once until it changes. Rendering is capped at a few
@@ -71,9 +71,10 @@ def main():
                 ents = [(e.is_dir(), e.name) for e in it]
         except OSError:
             ents = []
-        out["count"] = len(ents)
         shown = sorted((e for e in ents if not e[1].startswith(".")),
                        key=lambda e: (not e[0], e[1].lower()))
+        out["count"] = len(shown)
+        out["hidden"] = len(ents) - len(shown)
         out["entries"] = [["d" if d else "f", n] for d, n in shown[:DIR_ENTRIES]]
         print(json.dumps(out))
         return
