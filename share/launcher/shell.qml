@@ -62,7 +62,7 @@ ShellRoot {
     property color cMuted: Qt.rgba(0.63, 0.66, 0.69, 0.7)   // ForegroundInactive at 70%
     property color cRec: "#DA4453"              // ForegroundNegative: listening red
     // Translucent: KWin blurs what's behind the card (BackgroundEffect below).
-    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.80)
+    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.88)
     function iniValue(text, section, key) {
         const start = text.indexOf("[" + section + "]\n");
         if (start < 0) return "";
@@ -1793,9 +1793,12 @@ ShellRoot {
                 id: peekPane
                 // Sized to what it shows (folder entries, text lines, the image's
                 // shape), from 22 px below the card's top, at most down to 22 px
-                // above its bottom; a short card (one result) still gets 220.
-                readonly property real inset: 22
-                readonly property real maxH: Math.max(220, box.height - 2 * inset)
+                // above its bottom. It never reaches past the card: on a short
+                // card (one result) it may use all but 8 px top and bottom,
+                // centred on the card.
+                readonly property bool shortCard: box.height < 184
+                readonly property real maxH: shortCard ? Math.max(60, box.height - 16) : box.height - 44
+                readonly property real inset: shortCard ? (box.height - ph) / 2 : 22
                 readonly property real needH: {
                     const dd = root.peek, foot = 52;
                     if (!dd) return 200;
@@ -1808,7 +1811,7 @@ ShellRoot {
                     }
                     return 200;
                 }
-                property real ph: Math.round(Math.max(120, Math.min(maxH, needH)))
+                property real ph: Math.round(Math.min(maxH, Math.max(120, needH)))
                 Behavior on ph { enabled: root.motion && peekPane.t > 0.9; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 readonly property real pw: 400
                 readonly property real radius: 16

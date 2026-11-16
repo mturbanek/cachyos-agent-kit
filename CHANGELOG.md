@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.1 — 2026-11-15
+- Launcher: the peek drawer never reaches past the card. On a short card
+  (one result) it uses all but 8 px top and bottom, centred, instead of a
+  220 px minimum that hung below the card.
+- Launcher: the glass is a little more opaque (card and drawer at 88%
+  instead of 80%), so what's behind reads less through it.
+
 ## 2.12.0 — 2026-11-15
 - Launcher: the peek panel is now a **drawer** that pulls out of the card:
   flush against the card's slanted right edge, square where it meets the
