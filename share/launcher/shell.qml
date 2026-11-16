@@ -1490,10 +1490,15 @@ ShellRoot {
     readonly property bool powerShown: mode === "apps" && !listening
 
     // ---- footer -------------------------------------------------------------
-    // a shortcut as it's shown in a footer chip: modifiers and keys as compact symbols
-    function keyLabel(k) {
-        const m = { "Tab": "\u21E5", "Esc": "esc", "Alt+Z": "alt Z" };
-        return k.split(" ").map(p => m[p] || p).join("");
+    // A shortcut as it's shown in a footer chip: [text, icon?] parts. Shift,
+    // Enter, Tab, Backspace and arrows are Nerd Font keyboard icons (the
+    // Unicode arrows came from a fallback font, hairline thin); letters and
+    // "esc" stay text.
+    function keyParts(k) {
+        const icon = { "\u21E7": "\u{F0636}", "\u21B5": "\u{F0311}", "Tab": "\u{F0312}",
+                       "\u232B": "\u{F006E}", "\u2193": "\u{F0045}" };
+        const text = { "Esc": "esc", "Alt+Z": "alt Z" };
+        return k.split(" ").map(p => icon[p] ? [icon[p], true] : [text[p] || p, false]);
     }
     readonly property string footerLeft: powerArmed ? (powerArmed === "reboot" ? "Click again to restart" : "Click again to shut down")
         : listening ? (voxState === "recording" ? "Listening" : "Transcribing")
@@ -3098,7 +3103,7 @@ ShellRoot {
                                                 id: keyChip
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 readonly property real k: root.slant
-                                                width: keyText.implicitWidth + 14 + k * height
+                                                width: keyRow.implicitWidth + 14 + k * height
                                                 height: 18
                                                 Shape {
                                                     anchors.fill: parent
@@ -3110,15 +3115,23 @@ ShellRoot {
                                                                                       keyChip.height, keyChip.k, 4) }
                                                     }
                                                 }
-                                                Text {
-                                                    id: keyText
+                                                Row {
+                                                    id: keyRow
                                                     anchors.centerIn: parent
-                                                    text: root.keyLabel(hintRow.modelData[0])
-                                                    color: root.tint(root.cFg, 0.82)
-                                                    font.family: root.uiFont
-                                                    font.pixelSize: 11
-                                                    font.weight: Font.DemiBold
-                                                    font.letterSpacing: 0.3
+                                                    spacing: 1
+                                                    Repeater {
+                                                        model: root.keyParts(hintRow.modelData[0])
+                                                        Text {
+                                                            required property var modelData
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: modelData[0]
+                                                            color: root.tint(root.cFg, 0.85)
+                                                            font.family: modelData[1] ? root.glyphFont : root.uiFont
+                                                            font.pixelSize: modelData[1] ? 14 : 11
+                                                            font.weight: Font.DemiBold
+                                                            font.letterSpacing: modelData[1] ? 0 : 0.3
+                                                        }
+                                                    }
                                                 }
                                             }
                                             Text {

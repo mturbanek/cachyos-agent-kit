@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.12.3 — 2026-11-16
+- Launcher: footer chips draw Shift, Enter, Tab, Backspace and arrows with
+  the Nerd Font's keyboard icons instead of Unicode arrows (those came from a
+  fallback font and were hairline thin); letters and "esc" stay text.
+
 ## 2.12.2 — 2026-11-16
 - Launcher: footer key hints restyled. The 3D keycaps (border, dark lip, one
   cap per key) are now one flat chip per shortcut, slanted like the card and
