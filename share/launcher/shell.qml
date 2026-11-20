@@ -21,6 +21,7 @@
 //   are the home controls: tv on/off (lgtv-sleep), lights on/off/<color>
 //   (bin/lights, OpenRGB), nas (opens the NAS mount)
 //   Alt+Z (or the mic)  speak instead of typing (voice add-on: voice/install.sh)
+//   Ctrl+M (or "sounds")  launcher sounds on/off: open/close chime, mode whoosh
 //
 // Voice: "open firefox" (or launch/start) or just "firefox" opens the app
 // right away when the match is clear; anything else lands in the box.
@@ -33,6 +34,7 @@
 
 import QtQuick
 import QtQuick.Effects
+import QtMultimedia
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
@@ -530,6 +532,7 @@ ShellRoot {
     function goMode(i, dir) { goQuery(modeCycle[i], dir); }
     // slide to any query (a mode, or a folder in Files)
     function goQuery(q, dir) {
+        if (shown) sfx(dir > 0 ? sndWhooshR : sndWhooshL);
         if (!motion || !shown) { setQuery(q); return; }
         // a press mid-slide lands the pending one at once, then slides on from there
         if (doorWait.running) { doorWait.stop(); setQuery(doorQuery); }
@@ -592,6 +595,7 @@ ShellRoot {
     })[mode] || ""
 
     function show(text) {
+        if (!shown) { dndProc.running = true; sfx(sndOpen); }
         // Self-heal: if the surface came up hidden or screenless (seen once
         // after a restart raced Quickshell's own config reload), opening
         // would mark the launcher shown with nothing on screen, and every
@@ -640,6 +644,7 @@ ShellRoot {
     function keyboardTakes() { pointerArmed = false; pointerAt = null; }
 
     function hide() {
+        if (shown) sfx(sndClose);
         if (listening) cancelVoice();
         stopAnswer();
         voiceNote = "";
@@ -701,8 +706,42 @@ ShellRoot {
     // A tone once the transcript is in (Voxtype itself beeps when the mic
     // opens and closes), from the Plasma sound theme; AGENT_LAUNCHER_SOUNDS=0 mutes it.
     readonly property bool sounds: Quickshell.env("AGENT_LAUNCHER_SOUNDS") !== "0"
+    // ---- launcher sounds ------------------------------------------------------
+    // A soft chime opening and closing, a whoosh panned the way the door slides
+    // on a mode or folder change (sounds/, made by sounds/make-sounds.py).
+    // Off three ways: Ctrl+M or the "Launcher sounds" row (type "sounds" or
+    // "mute"), remembered in launcher-settings.json; quiet by itself while
+    // Plasma's Do Not Disturb is on; AGENT_LAUNCHER_SOUNDS=0 turns all of it off.
+    property bool soundOn: true
+    property bool dnd: false
+    readonly property bool sfxOn: sounds && soundOn && !dnd
+    FileView {
+        id: settingsFile
+        path: root.home + "/.local/state/agent-kit/launcher-settings.json"
+        printErrors: false
+        onLoaded: { try { const j = JSON.parse(text()) || {}; root.soundOn = j.sounds !== false; } catch (e) {} }
+    }
+    function toggleSounds() {
+        soundOn = !soundOn;
+        settingsFile.setText(JSON.stringify({ sounds: soundOn }));
+        note(soundOn ? "Sounds on \u266A" : "Sounds off");
+        if (sfxOn) sndOpen.play();          // a preview when turning them on
+    }
+    SoundEffect { id: sndOpen; source: Qt.resolvedUrl("sounds/open.wav"); volume: 0.32 }
+    SoundEffect { id: sndClose; source: Qt.resolvedUrl("sounds/close.wav"); volume: 0.28 }
+    SoundEffect { id: sndWhooshL; source: Qt.resolvedUrl("sounds/whoosh-l.wav"); volume: 0.30 }
+    SoundEffect { id: sndWhooshR; source: Qt.resolvedUrl("sounds/whoosh-r.wav"); volume: 0.30 }
+    function sfx(e) { if (sfxOn) { e.stop(); e.play(); } }
+    // Do Not Disturb: read when the launcher opens
+    Process {
+        id: dndProc
+        command: ["busctl", "--user", "get-property", "org.freedesktop.Notifications",
+                  "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Inhibited"]
+        stdout: StdioCollector { onStreamFinished: root.dnd = this.text.trim() === "b true" }
+    }
+
     function chime(name) {
-        if (!sounds) return;
+        if (!sfxOn) return;
         Quickshell.execDetached(["sh", "-c", 'for d in ocean freedesktop; do f=/usr/share/sounds/$d/stereo/$1.oga; ' +
                                  '[ -e "$f" ] && exec pw-play --volume 0.6 "$f"; done', "sh", name]);
     }
@@ -984,6 +1023,7 @@ ShellRoot {
         if (!it) return "";
         if (it.claudeAsk) return !arg ? "" : answer && answerFor === arg && !answering ? "Copy" : answering ? "" : "Ask";
         if (it.setQuery) return "Go";
+        if (it.toggleSounds) return !sounds ? "" : soundOn ? "Mute" : "Unmute";
         if (it.copy) return "Copy";
         if (it.calc) return calcOut ? "Copy" : "";
         if (it.dir && mode === "files") return "Into";
@@ -1127,6 +1167,14 @@ ShellRoot {
         { title: "Claude Code Sessions", sub: "Launcher · or type  c ", glyph: "\u{F06A9}",
           words: "claude sessions resume continue history", setQuery: "c " }
     ]
+
+    // the sounds toggle as a search row; Enter flips it and the launcher stays open
+    function soundsItem() {
+        return { title: "Launcher sounds: " + (!sounds ? "disabled" : !soundOn ? "off" : dnd ? "on (quiet: Do Not Disturb)" : "on"),
+                 sub: "Launcher · Enter to " + (soundOn ? "mute" : "unmute") + " · or Ctrl+M",
+                 glyph: soundOn && sounds ? "\u{F057E}" : "\u{F0581}",
+                 words: "sounds sound mute unmute audio quiet whoosh chime noise", toggleSounds: true };
+    }
 
     // 0 = no match; higher is better
     function score(q, text) {
@@ -1343,7 +1391,7 @@ ShellRoot {
         }
         winRows.sort((a, b) => b.rank - a.rank);
         out = out.concat(winRows.slice(0, 2));
-        if (q) for (const it of systemItems.concat(homeItems(q))) {
+        if (q) for (const it of systemItems.concat(homeItems(q), [soundsItem()])) {
             const s = Math.max(score(q, it.title), ...it.words.split(" ").map(w => 0.9 * score(q, w)),
                                ...(it.phrases || []).map(f => score(q, f)));
             if (s > 0) out.push(Object.assign({ match: s, rank: s + (it.bonus || 0) }, it));
@@ -1576,6 +1624,12 @@ ShellRoot {
         }
         if (it.setQuery) {
             setQuery(it.setQuery);
+            return;
+        }
+        if (it.toggleSounds) {
+            if (!sounds) { card.nope(); return; }
+            toggleSounds();
+            refresh();
             return;
         }
         if (it.past && copyOnly) {    // Shift+Enter on a past command: edit it first
@@ -2410,6 +2464,7 @@ ShellRoot {
                                         const ctrl = ev.modifiers & Qt.ControlModifier;
                                         if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                         else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
+                                        else if (ev.key === Qt.Key_M && ctrl) { root.toggleSounds(); if (root.mode === "apps" && root.arg) root.refresh(); }
                                         else if (ev.key === Qt.Key_Backspace && !input.text && root.prefix) { root.setQuery(""); }
                                         // Files: Tab in, Shift+Tab (or Backspace right after a slash) up
                                         else if (root.mode === "files" && ev.key === Qt.Key_Tab && !ev.modifiers) { root.pathInto(); }

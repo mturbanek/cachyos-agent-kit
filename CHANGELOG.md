@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.13.0 — 2026-11-20
+- Launcher: **sounds**. A soft rising two-note chime when it opens, a
+  falling one when it closes, and a whoosh on every mode switch and folder
+  step, panned left or right the way the sliding door moves. Played with
+  QtMultimedia's SoundEffect (no process per sound, so the whoosh lands with
+  the door). The sounds are synthesized by
+  `share/launcher/sounds/make-sounds.py` (numpy), no samples to license.
+- Toggle three ways: type `sounds` or `mute` for a row that shows the state
+  and flips it on Enter without closing the launcher (turning them on plays
+  a preview); `Ctrl+M` anywhere in the launcher, confirmed in the chip; and
+  automatically quiet while Plasma's Do Not Disturb is on. The choice is
+  kept in `~/.local/state/agent-kit/launcher-settings.json`;
+  `AGENT_LAUNCHER_SOUNDS=0` still turns every sound off, the voice chime too.
+
 ## 2.12.3 — 2026-11-16
 - Launcher: footer chips draw Shift, Enter, Tab, Backspace and arrows with
   the Nerd Font's keyboard icons instead of Unicode arrows (those came from a

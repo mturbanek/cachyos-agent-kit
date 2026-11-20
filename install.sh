@@ -42,6 +42,8 @@ if command -v qs >/dev/null; then
     install -m755 bin/agent-launcher bin/launcher-emoji bin/launcher-games bin/launcher-peek bin/launcher-sessions "$BIN/"
     mkdir -p "$HOME/.local/share/agent-kit/launcher"
     install -m644 share/launcher/shell.qml "$HOME/.local/share/agent-kit/launcher/"
+    mkdir -p "$HOME/.local/share/agent-kit/launcher/sounds"
+    install -m644 share/launcher/sounds/*.wav "$HOME/.local/share/agent-kit/launcher/sounds/"
     sed "s|@BIN@|$BIN|" applications/agent-launcher.desktop >"$HOME/.local/share/applications/agent-launcher.desktop"
     install -m644 systemd/agent-launcher.service "$HOME/.config/systemd/user/"
 fi
