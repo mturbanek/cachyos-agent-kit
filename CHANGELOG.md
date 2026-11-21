@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.15.0 — 2026-11-21
+- `tests/launcher-smoke`: runs the checkout's launcher in a throwaway
+  Quickshell instance and checks opening, app search, the calculator, folder
+  walking, the peek drawer (image URL, text, folder, unreadable folder, a
+  failing `launcher-peek`), closing, and the log for QML warnings. It fails on
+  the 2.14.0 image bug and the 2.14.1 respawn loop. The launcher's `state()`
+  IPC now also reports mode, selection, version and the peek drawer, and
+  `AGENT_KIT_BIN` points it at helpers elsewhere.
+- Launcher fix found by the test: Quickshell reports a screens change just
+  after startup, and re-homing the window for it closed a launcher opened in
+  its first ~1.5 s (Meta+Space when the service wasn't running starts it and
+  opens it at once, so it flashed and vanished). A re-home now waits until the
+  launcher is closed.
+- Folders you can't read say "Can't read …" when walking `~/` paths, and the
+  peek drawer says "Can't read · no permission", instead of showing them as
+  empty.
+
 ## 2.14.3 — 2026-11-21
 - Launcher: the footer shows agent-kit's version ("agent-kit 2.14.3") in apps
   mode with an empty box. install.sh writes it to the launcher's `VERSION`

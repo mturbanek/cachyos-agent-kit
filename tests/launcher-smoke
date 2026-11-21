@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Smoke test for the launcher: runs this checkout's share/launcher and bin/ in
+# a throwaway Quickshell instance (its own systemd user unit, sounds off) and
+# drives it through its IPC: open, search, calculator, folder walking, the peek
+# drawer (image, text, folder, unreadable folder, a failing launcher-peek),
+# close. Then checks the instance's log for QML warnings.
+#
+#   tests/launcher-smoke        exit 0 when everything passes
+#
+# The test window shows on screen for ~15 s; don't type into it meanwhile.
+# Needs qs (Quickshell), jq and python3; the calculator check needs qalc.
+set -u
+cd "$(dirname "$0")/.."
+REPO=$PWD
+
+for c in qs jq python3 systemd-run; do
+    command -v "$c" >/dev/null || { echo "launcher-smoke: needs $c" >&2; exit 2; }
+done
+
+TMP=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/launcher-smoke.XXXXXX")
+UNIT=launcher-smoke-$$
+SHELLDIR=$TMP/launcher
+BIN=$TMP/bin
+FX=$TMP/fx
+SINCE=$(date '+%Y-%m-%d %H:%M:%S')
+
+cleanup() {
+    systemctl --user stop "$UNIT" 2>/dev/null
+    chmod 755 "$FX/locked" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# the launcher as install.sh lays it out
+mkdir -p "$SHELLDIR/sounds" "$BIN" "$FX/sub" "$FX/locked"
+cp share/launcher/shell.qml "$SHELLDIR/"
+cp share/launcher/sounds/*.wav "$SHELLDIR/sounds/" 2>/dev/null
+VERSION=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1)
+echo "$VERSION" >"$SHELLDIR/VERSION"
+# helpers: symlinks to the repo's bin/, so one can be swapped for a stub
+for f in "$REPO"/bin/*; do ln -s "$f" "$BIN/"; done
+
+# fixtures
+python3 -I - "$FX/image.png" <<'EOF'
+import struct, sys, zlib
+w = h = 32
+raw = b"".join(b"\0" + b"\xd0\x40\x40" * w for _ in range(h))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+       + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+open(sys.argv[1], "wb").write(png)
+EOF
+printf 'first line\nsecond line\n' >"$FX/notes.txt"
+touch "$FX/sub/a" "$FX/sub/b"
+chmod 000 "$FX/locked"
+
+systemd-run --user --quiet --unit="$UNIT" \
+    --setenv=AGENT_KIT_BIN="$BIN" --setenv=AGENT_LAUNCHER_SOUNDS=0 \
+    qs -p "$SHELLDIR" || exit 2
+
+ipc() { qs -p "$SHELLDIR" ipc call launcher "$@" 2>/dev/null; }
+state() { ipc state; }
+
+# wait until the instance answers
+for _ in $(seq 50); do state >/dev/null && break; sleep 0.1; done
+state >/dev/null || { echo "launcher-smoke: the test instance didn't start" >&2;
+                      journalctl --user -u "$UNIT" --since "$SINCE" -o cat --no-pager | tail -20; exit 2; }
+
+PASS=0 FAIL=0
+# expect NAME JQ-FILTER [TIMEOUT-S]: pass once the filter is true on state()
+expect() {
+    local name=$1 filter=$2 timeout=${3:-3} s
+    local end=$((SECONDS + timeout))
+    while :; do
+        s=$(state)
+        if [ -n "$s" ] && jq -e "$filter" >/dev/null 2>&1 <<<"$s"; then
+            echo "  ok    $name"; PASS=$((PASS + 1)); return 0
+        fi
+        [ $SECONDS -ge $end ] && break
+        sleep 0.15
+    done
+    echo "  FAIL  $name"
+    echo "        wanted: $filter"
+    echo "        state:  $(jq -c '{shown, sel, mode, query, results: .results[:5], calc, peek, peekVisible, peekSrc, peekInfo}' <<<"$s" 2>/dev/null || echo "$s")"
+    FAIL=$((FAIL + 1)); return 1
+}
+
+echo "launcher-smoke: $REPO (v$VERSION)"
+
+ipc open ""
+expect "opens, showing apps" '.shown and (.results | length) > 0'
+expect "footer version is $VERSION" ".version == \"$VERSION\""
+# Quickshell reports a screens change just after startup; re-homing the window
+# for it closed a launcher opened that early (2.14.3 and before)
+sleep 2
+expect "stays open through startup" '.shown' 0
+
+# the top app with an empty box, found again by typing its name
+APP=$(state | jq -r '.results[0]')
+ipc type "$APP"
+expect "search finds \"$APP\"" ".results[0] == $(jq -Rn --arg a "$APP" '$a')"
+
+if command -v qalc >/dev/null; then
+    ipc type "2+2*3"
+    expect "calculator: 2+2*3 = 8" '.calc | test("\\b8$")' 5
+fi
+
+ipc type "$FX/"
+expect "folder walk lists the fixtures" '.results | (index("image.png") and index("notes.txt") and index("sub")) != null'
+
+ipc type "$FX/locked/"
+expect "unreadable folder says so" '.results[0] | startswith("Can'"'"'t read")'
+
+ipc type "$FX/image.png"
+expect "peek: image" ".peekVisible and .peek.kind == \"image\" and .peekSrc == \"file://$FX/image.png\""
+
+ipc type "$FX/notes.txt"
+expect "peek: text" '.peekVisible and .peek.kind == "text"'
+
+ipc type "$FX/sub"
+expect "peek: folder" '.peekVisible and .peek.kind == "dir" and (.peekInfo | startswith("2 items"))'
+
+ipc type "$FX/locked"
+expect "peek: unreadable folder" '.peek.kind == "dir" and .peek.unreadable'
+
+# a launcher-peek that fails: run once, drawer hidden (2.14.1 respawned it forever)
+CALLS=$TMP/peek-calls
+printf '#!/bin/sh\necho "$@" >>"%s"\nexit 1\n' "$CALLS" >"$TMP/peek-fail"
+chmod +x "$TMP/peek-fail"
+ln -sf "$TMP/peek-fail" "$BIN/launcher-peek"
+ipc type "$FX/notes.txt"
+expect "failing launcher-peek hides the drawer" '.peekVisible | not'
+sleep 1
+n=$(cat "$CALLS" 2>/dev/null | wc -l)
+if [ "$n" -le 2 ]; then echo "  ok    failing launcher-peek runs once ($n)"; PASS=$((PASS + 1))
+else echo "  FAIL  failing launcher-peek ran $n times in ~1 s"; FAIL=$((FAIL + 1)); fi
+ln -sf "$REPO/bin/launcher-peek" "$BIN/launcher-peek"
+
+ipc close
+expect "closes" '.shown | not'
+
+# anything the QML engine complained about (the portal line is Quickshell's own noise)
+WARN=$(journalctl --user -u "$UNIT" --since "$SINCE" -o cat --no-pager \
+       | grep -E 'WARN|ERROR' | grep -v 'register with host portal')
+if [ -z "$WARN" ]; then echo "  ok    no QML warnings"; PASS=$((PASS + 1))
+else echo "  FAIL  QML warnings:"; sed 's/^/        /' <<<"$WARN" | head -20; FAIL=$((FAIL + 1)); fi
+
+echo "launcher-smoke: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

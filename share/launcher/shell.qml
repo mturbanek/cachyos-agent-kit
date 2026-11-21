@@ -187,10 +187,16 @@ ShellRoot {
         for (let i = 0; i < s.length; i++) if (s[i] && s[i].name) return s[i];
         return null;
     }
+    // Quickshell also reports a screens change right after startup, so this ran
+    // while a just-started launcher was already open (Meta+Space starts the
+    // service and opens it at once) and closed it under you. When it's open,
+    // the window is evidently on a working screen: wait until it closes.
+    property bool rehomePending: false
     function rehome() {
         const s = root.realScreen();
         if (!s) return;                    // still no display: wait for the next change
-        if (root.shown) root.hide();
+        if (root.shown) { rehomePending = true; return; }
+        rehomePending = false;
         win.visible = false;
         win.screen = s;
         win.visible = true;
@@ -226,6 +232,10 @@ ShellRoot {
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text, prefix: root.prefix,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
+                                    mode: root.mode, sel: root.sel, version: root.kitVersion,
+                                    peek: root.peek ? { kind: root.peek.kind, key: root.peek.key, thumb: root.peek.thumb || "",
+                                                        unreadable: !!root.peek.unreadable } : null,
+                                    peekVisible: root.peekVisible, peekSrc: peekImg.src, peekInfo: root.peekInfo(root.peek),
                                     answer: { text: root.answer, busy: root.answering, err: root.answerErr },
                                     voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
         }
@@ -347,7 +357,7 @@ ShellRoot {
     // on a file fills in its name); Shift+Tab, Backspace after a slash or the
     // mouse's Back button goes up a level; Shift+Enter opens it in Dolphin. Each move
     // slides like a mode switch. Listings are cached until the launcher closes.
-    property var dirCache: ({})     // real path -> [{ name, dir, t }] or { missing: true }
+    property var dirCache: ({})     // real path -> [{ name, dir, t }], { missing: true } or { unreadable: true }
     property string dirWant: ""     // the folder the current query wants listed
     property var pendingNav: null   // { q, dir }: slide there once its listing is in
     property string pathSelect: ""  // after going up, select the folder we came from
@@ -360,7 +370,7 @@ ShellRoot {
         dirWant = d;
         if (dirCache[d] || dirProc.running) return;   // dirProc's onExited picks up the newest dirWant
         dirProc.dir = d;
-        dirProc.command = ["sh", "-c", "[ -d \"$1\" ] || { echo MISSING; exit 0; }; " +
+        dirProc.command = ["sh", "-c", "[ -d \"$1\" ] || { echo MISSING; exit 0; }; [ -r \"$1\" ] && [ -x \"$1\" ] || { echo UNREADABLE; exit 0; }; " +
                            "find \"$1\" -mindepth 1 -maxdepth 1 -printf '%Y\\t%T@\\t%f\\n'", "sh", d];
         dirProc.running = true;
     }
@@ -380,7 +390,7 @@ ShellRoot {
             ents.push({ name: String(f.slice(2).join("\t")), dir: f[0] === "d", t: Number(f[1]) || 0 });
         }
         const c = Object.assign({}, dirCache);
-        c[dir] = text.startsWith("MISSING") ? { missing: true } : ents;
+        c[dir] = text.startsWith("MISSING") ? { missing: true } : text.startsWith("UNREADABLE") ? { unreadable: true } : ents;
         dirCache = c;
         const nav = pendingNav;
         if (nav && realDir(splitPath(nav.q)[0]) === dir) { pendingNav = null; goQuery(nav.q, nav.dir); }
@@ -391,6 +401,7 @@ ShellRoot {
         const ents = dirCache[d];
         if (!ents) { listDir(d); return [{ title: "Reading " + typed + "…", sub: "Files", glyph: "\u{F024B}" }]; }
         if (ents.missing) return [{ title: "No folder " + typed, sub: "Files", glyph: "\u{F0256}" }];
+        if (ents.unreadable) return [{ title: "Can't read " + typed, sub: "Files · no permission", glyph: "\u{F033E}" }];
         const q = seg.toLowerCase(), hidden = seg.startsWith(".");
         let out = [];
         for (const e of ents) {
@@ -513,6 +524,7 @@ ShellRoot {
         if (d.kind === "session") return tilde(d.cwd || "") + " · " + ago(d.t * 1000);
         if (d.kind === "app") return inDrawer ? "\u21B5 open in " + (peekItem ? peekItem.title : "the app") + " · esc back"
                                               : d.files.length + (d.files.length === 1 ? " recent file" : " recent files") + " · Tab to pick";
+        if (d.kind === "dir" && d.unreadable) return "Can't read · no permission";
         if (d.kind === "dir") return d.count + (d.count === 1 ? " item" : " items") + " · " + ago(d.t * 1000);
         const ext = (d.path.match(/\.([^./]+)$/) || ["", ""])[1].toUpperCase();
         const what = d.kind === "image" ? (ext || "Image") + " image" : d.kind === "pdf" ? "PDF"
@@ -691,6 +703,7 @@ ShellRoot {
         stopAnswer();
         voiceNote = "";
         shown = false;
+        if (rehomePending) rehomeLater.restart();   // after the close animation
     }
 
     // ---- voice (Alt+Z) ------------------------------------------------------
@@ -907,7 +920,8 @@ ShellRoot {
     }
 
     // ---- emoji, home controls -----------------------------------------------
-    readonly property string bin: home + "/.local/bin"
+    // AGENT_KIT_BIN: helpers from elsewhere (tests/launcher-smoke runs the repo's bin/)
+    readonly property string bin: Quickshell.env("AGENT_KIT_BIN") || home + "/.local/bin"
     property var emojis: []         // [[emoji, name, keywords], ...] from launcher-emoji
     property var lightNames: []     // [[name, "#hex" | "profile" | "on" | "off"], ...] from `lights list`
     property bool haveTv: false
