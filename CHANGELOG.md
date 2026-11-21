@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.14.0 — 2026-11-20
+- Launcher, peek drawer for **Claude sessions** (`c` mode): the selected
+  session's last prompt (YOU) and the start of Claude's reply (CLAUDE), with
+  its folder and age. Read from the end of the transcript, ~20 ms.
+- Launcher, peek drawer for **apps**: the app's recent files, newest first,
+  merged from KDE's activity history and `~/.local/share/recently-used.xbel`
+  (matched on the desktop id, its last part, or the Exec binary). `Tab`
+  moves into the list, `↑`/`↓` pick, `Enter` opens the file in that app
+  (`kstart --application … --url …`), `Esc`/`⇧Tab`/`←` come back; a click
+  opens one. It appears only once you've typed or moved the selection, and
+  only for apps with recent files, so opening the launcher stays calm.
+- `launcher-peek` gained `--session ID` and `--app DESKTOP-ID EXEC`.
+
 ## 2.13.0 — 2026-11-20
 - Launcher: **sounds**. A soft rising two-note chime when it opens, a
   falling one when it closes, and a whoosh on every mode switch and folder

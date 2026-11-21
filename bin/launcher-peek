@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Describe one file or folder as JSON for the launcher's peek panel.
+"""Describe something as JSON for the launcher's peek drawer.
 
-    launcher-peek PATH
+    launcher-peek PATH                  a file or folder (below)
+    launcher-peek --session ID          a Claude Code session: its last prompt and reply
+        {"kind": "session", "prompt": "...", "reply": "...", "cwd": "/home/...", "t": 1793441720}
+    launcher-peek --app DESKTOP-ID EXEC an app's recent files, newest first
+        {"kind": "app", "files": [["/path", false, 1793441720], ...]}  or {"kind": "none"}
+        from KDE's activity history and ~/.local/share/recently-used.xbel,
+        matched on the desktop id, its last part, or the Exec binary
 
 {"kind": "dir" | "image" | "pdf" | "video" | "text" | "other" | "missing",
  "mime": "image/png", "size": 12345, "t": 1793441720,
@@ -14,8 +20,13 @@ Thumbnails go to ~/.cache/agent-kit/peek, keyed by path and mtime, so a
 file is rendered once until it changes. Rendering is capped at a few
 seconds; on failure the panel just shows the file's details.
 """
+import glob
 import hashlib
 import json
+import re
+import sqlite3
+import xml.etree.ElementTree as ET
+from urllib.parse import unquote, urlparse
 import mimetypes
 import os
 import subprocess
@@ -55,7 +66,117 @@ def looks_text(head):
         return e.start >= len(head) - 4
 
 
+HOME = os.path.expanduser("~")
+PROJECTS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"), "projects")
+TAIL = 600_000          # read only the end of a long transcript
+APP_FILES = 8
+
+
+def prompt_text(content):
+    """A user turn's own words (not tool results, commands shown as /name args)."""
+    if isinstance(content, list):
+        content = " ".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    if not isinstance(content, str):
+        return ""
+    s = content.strip()
+    cmd = re.search(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>", s)
+    if cmd:
+        args = re.search(r"<command-args>(.*?)</command-args>", s, re.S)
+        name = cmd.group(1) if cmd.group(1).startswith("/") else "/" + cmd.group(1)
+        return (name + " " + (args.group(1).strip() if args else "")).strip()
+    if s.startswith("<") or s.startswith("Base directory for this skill") or s.startswith("Caveat:"):
+        return ""
+    return s
+
+
+def session(sid):
+    files = glob.glob(os.path.join(PROJECTS, "*", sid + ".jsonl"))
+    if not files:
+        return {"kind": "missing"}
+    path = files[0]
+    st = os.stat(path)
+    with open(path, "rb") as f:
+        if st.st_size > TAIL:
+            f.seek(st.st_size - TAIL)
+            f.readline()                     # drop the partial first line
+        lines = f.read().decode("utf-8", errors="replace").splitlines()
+    prompt, reply, cwd = "", "", ""
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        cwd = e.get("cwd") or cwd
+        msg = e.get("message") or {}
+        if e.get("type") == "user" and not e.get("isMeta"):
+            p = prompt_text(msg.get("content"))
+            if p:
+                prompt, reply = p, ""        # the reply that counts is the one after it
+        elif e.get("type") == "assistant":
+            parts = msg.get("content")
+            if isinstance(parts, list):
+                t = "\n".join(c.get("text", "") for c in parts if isinstance(c, dict) and c.get("type") == "text").strip()
+                if t:
+                    reply = t
+    return {"kind": "session", "prompt": prompt[:700], "reply": reply[:1800],
+            "cwd": cwd, "t": int(st.st_mtime)}
+
+
+def app_files(app_id, exe):
+    names = {app_id.lower(), app_id.split(".")[-1].lower()}
+    exe_base = os.path.basename(exe).lower() if exe else ""
+    if exe_base:
+        names.add(exe_base)
+
+    def ours(agent, agent_exec=""):
+        a = (agent or "").lower()
+        if a in names or (a.startswith("/") and os.path.basename(a) in names):
+            return True
+        first = (agent_exec or "").strip("'\"").split(" ")[0]
+        return bool(exe_base) and os.path.basename(first).lower() == exe_base
+
+    seen = {}
+    db = os.path.join(HOME, ".local/share/kactivitymanagerd/resources/database")
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        for agent, res, t in con.execute(
+                "select initiatingAgent, targettedResource, max(lastUpdate) from ResourceScoreCache "
+                "where targettedResource like '/%' group by 1, 2"):
+            if ours(agent):
+                seen[res] = max(seen.get(res, 0), t or 0)
+        con.close()
+    except sqlite3.Error:
+        pass
+    xbel = os.path.join(HOME, ".local/share/recently-used.xbel")
+    ns = "{http://www.freedesktop.org/standards/desktop-bookmarks}"
+    try:
+        for b in ET.parse(xbel).getroot().findall("bookmark"):
+            href = b.get("href", "")
+            if not href.startswith("file://"):
+                continue
+            for a in b.iter(ns + "application"):
+                if ours(a.get("name"), a.get("exec")):
+                    p = unquote(urlparse(href).path)
+                    m = a.get("modified") or b.get("modified") or ""
+                    try:
+                        from datetime import datetime
+                        t = int(datetime.fromisoformat(m.replace("Z", "+00:00")).timestamp())
+                    except ValueError:
+                        t = 0
+                    seen[p] = max(seen.get(p, 0), t)
+    except (OSError, ET.ParseError):
+        pass
+    files = [[p, os.path.isdir(p), t] for p, t in sorted(seen.items(), key=lambda kv: -kv[1]) if os.path.exists(p)]
+    return {"kind": "app", "files": files[:APP_FILES]} if files else {"kind": "none"}
+
+
 def main():
+    if sys.argv[1] == "--session":
+        print(json.dumps(session(sys.argv[2])))
+        return
+    if sys.argv[1] == "--app":
+        print(json.dumps(app_files(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")))
+        return
     path = sys.argv[1]
     try:
         st = os.stat(path)

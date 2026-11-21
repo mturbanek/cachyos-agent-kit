@@ -432,21 +432,43 @@ ShellRoot {
     // video frame, a text file's first lines, a folder's contents, or just
     // the details. bin/launcher-peek describes the file (JSON); it runs a
     // moment after the selection settles, one at a time, newest wins.
-    property var peek: null             // launcher-peek's answer, plus .path
+    // Also a Claude session (its last prompt and reply) and an app (its recent
+    // files: Tab into the list, Enter opens one in that app). An app only
+    // peeks once you've typed or moved the selection, so opening the launcher
+    // doesn't throw the top app's files at you every time.
+    property var peek: null             // launcher-peek's answer, plus .path (the request key)
     property string peekWant: ""
-    readonly property var peekItem: shown && !answerShown && !listening && results[sel] && results[sel].file
-                                    ? results[sel] : null
+    function peekReq(it) {
+        if (!it) return null;
+        if (it.file) return { key: "f:" + it.file, args: [it.file] };
+        if (it.sessionId) return { key: "s:" + it.sessionId, args: ["--session", it.sessionId] };
+        if (it.entry && (arg || sel > 0))
+            return { key: "a:" + it.entry.id, args: ["--app", it.entry.id, (it.entry.command || [""])[0] || ""] };
+        return null;
+    }
+    readonly property var peekItem: shown && !answerShown && !listening && peekReq(results[sel]) ? results[sel] : null
     // stays out while you move from file to file (old preview until the new one lands)
-    readonly property bool peekVisible: !!peekItem && !!peek && peek.kind !== "missing"
-    onPeekItemChanged: peekDelay.restart()
+    readonly property bool peekVisible: !!peekItem && !!peek && peek.kind !== "missing" && peek.kind !== "none"
+    onPeekItemChanged: { drawerSel = -1; peekDelay.restart(); }
     Timer { id: peekDelay; interval: 90; onTriggered: root.loadPeek() }
     function loadPeek() {
-        const p = peekItem ? peekItem.file : "";
+        const r = peekReq(peekItem);
+        const p = r ? r.key : "";
         peekWant = p;
         if (!p || (peek && peek.path === p) || peekProc.running) return;
         peekProc.path = p;
-        peekProc.command = [bin + "/launcher-peek", p];
+        peekProc.command = [bin + "/launcher-peek"].concat(r.args);
         peekProc.running = true;
+    }
+    // the app drawer's own selection: -1 = not in the drawer (Tab goes in)
+    property int drawerSel: -1
+    readonly property bool inDrawer: drawerSel >= 0 && peekVisible && !!peek && peek.kind === "app"
+    function openRecent(i) {
+        const it = peekItem, f = peek && peek.files ? peek.files[i] : null;
+        if (!it || !it.entry || !f) { card.nope(); return; }
+        Quickshell.execDetached(["kstart", "--application", it.entry.id, "--url", fileUrl(f[0])]);
+        recordLaunch(it.entry.id);
+        launchOut(false, true);
     }
     Process {
         id: peekProc
@@ -471,6 +493,9 @@ ShellRoot {
     }
     function peekInfo(d) {
         if (!d) return "";
+        if (d.kind === "session") return tilde(d.cwd || "") + " · " + ago(d.t * 1000);
+        if (d.kind === "app") return inDrawer ? "\u21B5 open in " + (peekItem ? peekItem.title : "the app") + " · esc back"
+                                              : d.files.length + (d.files.length === 1 ? " recent file" : " recent files") + " · Tab to pick";
         if (d.kind === "dir") return d.count + (d.count === 1 ? " item" : " items") + " · " + ago(d.t * 1000);
         const ext = (d.path.match(/\.([^./]+)$/) || ["", ""])[1].toUpperCase();
         const what = d.kind === "image" ? (ext || "Image") + " image" : d.kind === "pdf" ? "PDF"
@@ -1078,6 +1103,7 @@ ShellRoot {
             if (s <= 0) continue;
             out.push({ title: c.title, sub: tilde(c.cwd) + " · " + ago(c.t), glyph: "\u{F06A9}", accent: true,
                        match: s, rank: s - (Date.now() - c.t) / 86400000 / 30,
+                       sessionId: c.id,
                        cmd: ["env", "AGENT_WORKDIR=" + c.cwd, bin + "/agent-launch", "--resume", c.id] });
         }
         if (q) {
@@ -1234,7 +1260,7 @@ ShellRoot {
     // Deferred: this handler can run before the `mode`/`arg` bindings have
     // seen the new query, which ranked the previous query (and a voice
     // transcript, set in one go, was never ranked at all).
-    onQueryChanged: { sel = 0; selFresh = true; expandedApp = ""; Qt.callLater(refresh); }
+    onQueryChanged: { sel = 0; selFresh = true; expandedApp = ""; drawerSel = -1; Qt.callLater(refresh); }
     // set when the query changes (or the launcher opens) until the next
     // refresh, which picks the starting row: 0, or none (-1) in an empty Run
     // box, so Enter can't re-run the last command by accident
@@ -1586,8 +1612,14 @@ ShellRoot {
             if (it && it.file) h.push(["⇧ ↵", it.dir ? "Open in Dolphin" : "Show in folder"]);
             return h;
         }
-        if (results[sel] && results[sel].entry && results[sel].entry.actions.length)
-            return [["↵", "Open"], ["⇧ ↵", expandedApp === results[sel].entry.id ? "Hide actions" : "Actions"]];
+        if (inDrawer) return [["↵", "Open in " + results[sel].title], ["Esc", "Back"]];
+        if (results[sel] && results[sel].entry) {
+            const h = [["↵", "Open"]];
+            if (peekVisible && peek.kind === "app") h.push(["Tab", "Recent files"]);
+            if (results[sel].entry.actions.length)
+                h.push(["⇧ ↵", expandedApp === results[sel].entry.id ? "Hide actions" : "Actions"]);
+            return h;
+        }
         if (results[sel] && results[sel].window) return [["↵", "Switch to it"], ["Esc", "Close"]];
         if (results[sel] && results[sel].file)
             return results[sel].dir ? [["↵", "Open"], ["Esc", "Close"]] : [["↵", "Open"], ["⇧ ↵", "Show in folder"]];
@@ -1869,6 +1901,8 @@ ShellRoot {
                     if (dd.kind === "dir")      // a row per entry (+ "N more"), 22 px each
                         return dd.entries.length ? 58 + 22 * (dd.entries.length + (dd.count > dd.entries.length ? 1 : 0)) : 200;
                     if (dd.kind === "text") return 16 + Math.max(3, dd.lines.length) * 16 + foot;
+                    if (dd.kind === "session") return 16 + 16 + sPrompt.implicitHeight + 14 + 16 + sReply.implicitHeight + foot;
+                    if (dd.kind === "app") return 40 + dd.files.length * 36 + foot;
                     if (peekImg.visible) {
                         const r = peekImg.implicitWidth > 0 ? peekImg.implicitHeight / peekImg.implicitWidth : 0.65;
                         return 16 + Math.min(innerW * r, 520) + foot;
@@ -2053,6 +2087,125 @@ ShellRoot {
                         font.pixelSize: Math.min(84, peekPane.bodyH * 0.7)
                         y: peekPane.bodyH / 2 - font.pixelSize / 2 + 8
                         x: peekPane.ox + peekPane.pw / 2 - font.pixelSize / 2 + peekPane.lean(y + font.pixelSize / 2)
+                    }
+                    // a Claude session: your last prompt, then the start of the reply
+                    Text {
+                        id: sYouLbl
+                        visible: !!peekPane.d && peekPane.d.kind === "session"
+                        y: 14
+                        x: peekPane.cx + peekPane.lean(y + 7)
+                        text: "YOU"
+                        color: root.cMuted
+                        font.family: root.uiFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 1.2
+                        opacity: peekPane.fade
+                    }
+                    Text {
+                        id: sPrompt
+                        visible: sYouLbl.visible
+                        y: 31
+                        x: peekPane.cx + peekPane.lean(y + height / 2)
+                        width: peekPane.innerW
+                        text: visible ? (peekPane.d.prompt || "\u2014") : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        color: root.cFg
+                        font.family: root.uiFont; font.pixelSize: 13
+                        opacity: peekPane.fade
+                    }
+                    Text {
+                        id: sClaudeLbl
+                        visible: sYouLbl.visible
+                        y: sPrompt.y + sPrompt.height + 14
+                        x: peekPane.cx + peekPane.lean(y + 7)
+                        text: "CLAUDE"
+                        color: Qt.lighter(root.cTint, 1.2)
+                        font.family: root.uiFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 1.2
+                        opacity: peekPane.fade
+                    }
+                    Text {
+                        id: sReply
+                        visible: sYouLbl.visible
+                        y: sClaudeLbl.y + 17
+                        x: peekPane.cx + peekPane.lean(y + height / 2)
+                        width: peekPane.innerW
+                        height: Math.max(16, peekPane.ph - 46 - y)
+                        text: visible ? (peekPane.d.reply || "\u2014") : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideRight
+                        clip: true
+                        lineHeight: 1.1
+                        color: root.tint(root.cFg, 0.78)
+                        font.family: root.uiFont; font.pixelSize: 12
+                        opacity: peekPane.fade
+                    }
+                    // an app: its recent files (Tab moves into this list)
+                    Text {
+                        visible: !!peekPane.d && peekPane.d.kind === "app"
+                        y: 14
+                        x: peekPane.cx + peekPane.lean(y + 7)
+                        width: peekPane.innerW
+                        elide: Text.ElideRight
+                        text: "RECENT IN " + (root.peekItem ? root.peekItem.title.toUpperCase() : "")
+                        color: root.cMuted
+                        font.family: root.uiFont; font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 1.2
+                        opacity: peekPane.fade
+                    }
+                    Repeater {
+                        model: peekPane.d && peekPane.d.kind === "app" ? peekPane.d.files : []
+                        Item {
+                            id: rf
+                            required property var modelData
+                            required property int index
+                            readonly property bool on: root.drawerSel === index && root.inDrawer
+                            y: 36 + index * 36
+                            x: peekPane.cx - 10 + peekPane.lean(y + 17)
+                            width: peekPane.innerW + 20
+                            height: 34
+                            visible: y + height < peekPane.ph - 42
+                            opacity: peekPane.fade
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 8
+                                color: rf.on ? root.tint(root.cTint, 0.22) : rfArea.containsMouse ? root.tint(root.cFg, 0.06) : "transparent"
+                                Behavior on color { enabled: root.motion; ColorAnimation { duration: 120 } }
+                            }
+                            Text {
+                                x: 10; anchors.verticalCenter: parent.verticalCenter
+                                text: rf.modelData[1] ? "\u{F024B}" : "\u{F0214}"
+                                color: rf.on ? root.cTint : root.cMuted
+                                font.family: root.glyphFont; font.pixelSize: 17
+                            }
+                            Column {
+                                x: 34; anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 44
+                                Text {
+                                    width: parent.width
+                                    text: rf.modelData[0].split("/").pop()
+                                    elide: Text.ElideMiddle
+                                    color: root.cFg
+                                    font.family: root.uiFont; font.pixelSize: 13
+                                    font.weight: rf.on ? Font.DemiBold : Font.Normal
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: root.tilde(rf.modelData[0].slice(0, rf.modelData[0].lastIndexOf("/")) || "/")
+                                          + (rf.modelData[2] ? " · " + root.ago(rf.modelData[2] * 1000) : "")
+                                    elide: Text.ElideLeft
+                                    color: root.cMuted
+                                    font.family: root.uiFont; font.pixelSize: 11
+                                }
+                            }
+                            MouseArea {
+                                id: rfArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openRecent(rf.index)
+                            }
+                        }
                     }
                     // details along the bottom
                     Rectangle {
@@ -2462,6 +2615,23 @@ ShellRoot {
                                         root.keyboardTakes();
                                         const n = root.results.length;
                                         const ctrl = ev.modifiers & Qt.ControlModifier;
+                                        // in an app's recent files (the drawer): ↑/↓ pick, Enter opens, Esc/⇧Tab/← back
+                                        if (root.inDrawer) {
+                                            const m = root.peek.files.length;
+                                            if (ev.key === Qt.Key_Down || (ev.key === Qt.Key_Tab && !ev.modifiers)) root.drawerSel = Math.min(m - 1, root.drawerSel + 1);
+                                            else if (ev.key === Qt.Key_Up) root.drawerSel = root.drawerSel - 1;
+                                            else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) root.openRecent(root.drawerSel);
+                                            else if (ev.key === Qt.Key_Escape || ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Left) root.drawerSel = -1;
+                                            else return;
+                                            ev.accepted = true;
+                                            return;
+                                        }
+                                        if (ev.key === Qt.Key_Tab && !ev.modifiers && root.mode === "apps" && root.peekVisible
+                                            && root.peek.kind === "app" && root.peekItem === root.results[root.sel]) {
+                                            root.drawerSel = 0;
+                                            ev.accepted = true;
+                                            return;
+                                        }
                                         if (ev.key === Qt.Key_Escape) { root.listening ? root.cancelVoice() : root.answering ? root.stopAnswer() : root.hide(); }
                                         else if (ev.key === Qt.Key_Z && (ev.modifiers & Qt.AltModifier)) { root.toggleVoice(); }
                                         else if (ev.key === Qt.Key_M && ctrl) { root.toggleSounds(); if (root.mode === "apps" && root.arg) root.refresh(); }

@@ -73,7 +73,7 @@ This endpoint is undocumented and may change.
 | `:` or `: party` | emoji by name or keyword (Plasma's emoji list); `Enter` copies it; the ones you use float to the top |
 | `w ` or `w fire` | open windows, by title or app (KWin's window list); `Enter` switches to it. Typing an app's name also lists its open windows (up to 2) below the app |
 | `bald`, `battle` | installed games, ranked with the apps: Steam (every library; Proton and runtimes left out) and Faugus; `Enter` starts it |
-| `c ` or `c launcher` | your 40 most recent Claude Code sessions, by name or first prompt, newest first; `Enter` resumes it in its folder |
+| `c ` or `c launcher` | your 40 most recent Claude Code sessions, by name or first prompt, newest first; `Enter` resumes it in its folder. The peek drawer shows the selected session's last prompt and the start of Claude's reply |
 | `tv off`, `tv on` | the TV, when [lgtv-sleep](https://github.com/mturbanek/lgtv-sleep) is installed |
 | `lights purple`, `lights off`, `lights on` | case and keyboard lighting (needs the RGB add-on); also `lights #ff8800` and OpenRGB profile names |
 | `nas` | opens `/mnt/nas` |
@@ -81,6 +81,7 @@ This endpoint is undocumented and may change.
 | `readme`, `boat ins` | any file or folder under `~` by name (hidden, git-ignored, Wine-prefix and game-install paths left out), from 3 letters; up to 3, in a **Files** section below everything else so they never push an app off the top |
 | `~/` or `/` | walks folders: the list is that folder, filtered by what you type after the last `/` (a leading `.` shows hidden ones); `Enter`, a click or `Tab` goes into the selected folder (`Tab` on a file fills in its name), `Shift+Tab`, `Backspace` right after a `/` or the mouse's Back button goes up, each move sliding like a mode switch; `Enter` opens a file, `Shift+Enter` opens a folder in Dolphin or shows a file there |
 | *(any file or folder row)* | a **peek drawer** pulls out of the card's right edge (flush, at its slant, sized to what it shows): an image, a PDF's first page, a video frame, a text file's first lines or a folder's contents, with type, size and age underneath; click it to open (`bin/launcher-peek`; thumbnails cached in `~/.cache/agent-kit/peek`) |
+| *(an app row, once you've typed or moved)* | the peek drawer lists the app's **recent files** (KDE's activity history and `recently-used.xbel`); `Tab` moves into the list, `↑`/`↓` pick, `Enter` opens the file in that app, `Esc` comes back; or click one |
 | `firefox private`, `steam lib` | app actions (the extra entries in an app's menu: New Private Window, Library, Capture Region…), as "app action" or by the action's name; `Shift+Enter` on an app lists its actions under it |
 | `sounds`, `mute` or `Ctrl+M` | **launcher sounds**: a soft chime opening and closing, and a whoosh panned the way the door slides on a mode or folder change. The row shows whether they're on; `Enter` (or `Ctrl+M` anywhere in the launcher) toggles them, remembered across restarts. They stay quiet by themselves while Plasma's Do Not Disturb is on. Sounds are synthesized by `share/launcher/sounds/make-sounds.py` |
 | `Alt+Z` or the mic | speak instead of typing (with `voice/install.sh`) |
