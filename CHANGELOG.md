@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.14.1 — 2026-11-21
+- Launcher, peek drawer: image previews load again. 2.14.0 keyed peek
+  requests as `f:<path>` and the image URL was built from that key
+  (`file://f/home/...`); the key and the file path are now separate fields.
+
 ## 2.14.0 — 2026-11-20
 - Launcher, peek drawer for **Claude sessions** (`c` mode): the selected
   session's last prompt (YOU) and the start of Claude's reply (CLAUDE), with

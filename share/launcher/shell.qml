@@ -436,11 +436,11 @@ ShellRoot {
     // files: Tab into the list, Enter opens one in that app). An app only
     // peeks once you've typed or moved the selection, so opening the launcher
     // doesn't throw the top app's files at you every time.
-    property var peek: null             // launcher-peek's answer, plus .path (the request key)
+    property var peek: null             // launcher-peek's answer, plus .key (the request) and .path (the file, if any)
     property string peekWant: ""
     function peekReq(it) {
         if (!it) return null;
-        if (it.file) return { key: "f:" + it.file, args: [it.file] };
+        if (it.file) return { key: "f:" + it.file, file: it.file, args: [it.file] };
         if (it.sessionId) return { key: "s:" + it.sessionId, args: ["--session", it.sessionId] };
         if (it.entry && (arg || sel > 0))
             return { key: "a:" + it.entry.id, args: ["--app", it.entry.id, (it.entry.command || [""])[0] || ""] };
@@ -455,8 +455,9 @@ ShellRoot {
         const r = peekReq(peekItem);
         const p = r ? r.key : "";
         peekWant = p;
-        if (!p || (peek && peek.path === p) || peekProc.running) return;
-        peekProc.path = p;
+        if (!p || (peek && peek.key === p) || peekProc.running) return;
+        peekProc.key = p;
+        peekProc.file = r.file || "";
         peekProc.command = [bin + "/launcher-peek"].concat(r.args);
         peekProc.running = true;
     }
@@ -472,17 +473,19 @@ ShellRoot {
     }
     Process {
         id: peekProc
-        property string path: ""
+        property string key: ""       // the request (peekReq's key)
+        property string file: ""      // the real path, for file requests
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
                     const d = JSON.parse(this.text);
-                    d.path = peekProc.path;
+                    d.key = peekProc.key;
+                    d.path = peekProc.file;
                     root.peek = d;
                 } catch (e) {}
             }
         }
-        onExited: if (root.peekWant && (!root.peek || root.peek.path !== root.peekWant)) root.loadPeek()
+        onExited: if (root.peekWant && (!root.peek || root.peek.key !== root.peekWant)) root.loadPeek()
     }
     function fileUrl(p) { return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F"); }
     function humanSize(b) {
