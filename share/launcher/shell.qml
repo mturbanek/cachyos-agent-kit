@@ -158,6 +158,17 @@ ShellRoot {
         }
     }
 
+    // agent-kit's version, shown in the footer: install.sh writes VERSION next to
+    // this file from CHANGELOG.md's newest heading
+    property string kitVersion: ""
+    FileView {
+        path: String(Qt.resolvedUrl("VERSION")).replace(/^file:\/\//, "")
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.kitVersion = text().trim()
+    }
+
     FileView {
         id: historyFile
         path: root.home + "/.local/state/agent-kit/launcher-history.json"
@@ -1589,7 +1600,7 @@ ShellRoot {
         : mode === "windows" ? wins.length + (wins.length === 1 ? " window" : " windows")
         : mode === "sessions" ? "Claude Code · " + sessions.length + " recent sessions"
         : mode === "files" ? (results[0] && results[0].file ? results.length + (results.length === 1 ? " item" : " items") : "Files")
-        : !arg ? "agent-kit" : results.length + (results.length === 1 ? " result" : " results")
+        : !arg ? "agent-kit" + (kitVersion ? " " + kitVersion : "") : results.length + (results.length === 1 ? " result" : " results")
     // In a mode with an empty box, Backspace goes back to apps: say so.
     // The selected row's chip says what Enter does, so the footer drops its
     // "↵" hint while one is showing (the answer panel has no rows, so it keeps it).

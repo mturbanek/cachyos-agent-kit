@@ -42,6 +42,8 @@ if command -v qs >/dev/null; then
     install -m755 bin/agent-launcher bin/launcher-emoji bin/launcher-games bin/launcher-peek bin/launcher-sessions "$BIN/"
     mkdir -p "$HOME/.local/share/agent-kit/launcher"
     install -m644 share/launcher/shell.qml "$HOME/.local/share/agent-kit/launcher/"
+    # the version in the launcher's footer: CHANGELOG.md's newest "## X.Y.Z" heading
+    sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1 >"$HOME/.local/share/agent-kit/launcher/VERSION"
     mkdir -p "$HOME/.local/share/agent-kit/launcher/sounds"
     install -m644 share/launcher/sounds/*.wav "$HOME/.local/share/agent-kit/launcher/sounds/"
     sed "s|@BIN@|$BIN|" applications/agent-launcher.desktop >"$HOME/.local/share/applications/agent-launcher.desktop"

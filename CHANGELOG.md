@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.14.3 — 2026-11-21
+- Launcher: the footer shows agent-kit's version ("agent-kit 2.14.3") in apps
+  mode with an empty box. install.sh writes it to the launcher's `VERSION`
+  file from this changelog's newest heading.
+
 ## 2.14.2 — 2026-11-21
 - Launcher, peek drawer: when `launcher-peek` gave no answer (crash, timeout),
   the launcher respawned it in a tight loop while the selection stayed put
