@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.16.0 — 2026-11-21
+- Weekly health check covers the launcher: its QML warnings and errors since
+  the last launcher install, grouped (a broken feature usually only shows
+  there), and each run's average CPU (over 5% means a runaway loop: a finished
+  run of 10+ minutes is worth a look, the current one is a problem). The
+  report lists the last ten long runs. Quickshell's portal warning at every
+  start is in `share/health-noise`; add that line to your own
+  `~/.config/agent-kit/health-noise`, which install.sh leaves alone.
+- `/review-health` knows how to follow up launcher findings.
+
 ## 2.15.0 — 2026-11-21
 - `tests/launcher-smoke`: runs the checkout's launcher in a throwaway
   Quickshell instance and checks opening, app search, the calculator, folder

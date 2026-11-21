@@ -10,7 +10,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **Update check:** after every pacman transaction, checks that each updated kernel got its initramfs and boot files, and looks for scriptlet errors, `.pacnew` files and pending rebuilds. If anything needs a look, a notification offers **Review with Claude**. Idle sleep is held off while pacman runs.
 - **Voice input (optional):** `voice/install.sh` adds speech to the launcher with Voxtype (Whisper on the GPU, fully local): press `Alt+Z` in Meta+Space and say "open Firefox", "ask Claude why …" or "what's 12 times 3".
 - **Lighting cues (optional):** with OpenRGB, `rgb/install.sh` makes your keyboard and case react: amber while a reminder waits, a soft accent pulse when a long Claude turn finishes, a rainbow sweep after a clean update, a ripple when the launcher opens something.
-- **Weekly health check:** every Sunday, a one-line verdict on the past week (failed units, crashes, suspends that never woke, disks, temperatures, SMART, updates, `.pacnew` files, backups), with **Review with Claude**.
+- **Weekly health check:** every Sunday, a one-line verdict on the past week (failed units, crashes, suspends that never woke, launcher errors, disks, temperatures, SMART, updates, `.pacnew` files, backups), with **Review with Claude**.
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
@@ -176,8 +176,8 @@ A clean update that upgraded something gets a low-priority notification. A clean
 
 `health-check.timer` runs `health-check --notify` on Sundays at 10:00 (or soon after, if the PC was off). It reads the past week without root and writes a report to `~/.local/state/agent-kit/health/`:
 
-- **Problems**: units failed right now, a suspend that never woke, an unclean shutdown, a disk over 90%, anything at 90 °C or more, SMART warnings.
-- **Worth a look**: units that failed during the week (grouped, with counts), core dumps and Firefox crash dumps, a disk over 80%, `.pacnew`/`.pacsave` files, two weeks without updates while some are pending, no Kup backup for 48 hours.
+- **Problems**: units failed right now, a suspend that never woke, an unclean shutdown, a disk over 90%, anything at 90 °C or more, SMART warnings, the launcher averaging over 5% CPU in its current run (a runaway loop).
+- **Worth a look**: units that failed during the week (grouped, with counts), core dumps and Firefox crash dumps, a disk over 80%, `.pacnew`/`.pacsave` files, two weeks without updates while some are pending, no Kup backup for 48 hours, launcher QML warnings and errors since its last install (grouped), a finished launcher run of 10+ minutes that averaged over 5% CPU.
 - **Context**: suspends that all woke, the last update, the last backup, orphans, grouped kernel errors.
 
 The notification gives the count and the top three; **Review with Claude** runs `/review-health`, which checks each lead against the logs and says what actually needs doing.

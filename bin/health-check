@@ -1,8 +1,8 @@
 #!/bin/bash
 # Weekly system health check: failed units, unit failures and crashes over
-# the past week, suspends that never woke, disks, temperatures, SMART
-# warnings, updates, .pacnew files and backups. Writes a report and, with
-# --notify, sends a one-line summary with "Review with Claude".
+# the past week, suspends that never woke, launcher errors and CPU, disks,
+# temperatures, SMART warnings, updates, .pacnew files and backups. Writes a
+# report and, with --notify, sends a one-line summary with "Review with Claude".
 #
 # usage: health-check [--days N] [--notify]
 #
@@ -103,6 +103,67 @@ kerr=$(journalctl -k --since "$SINCE" -p err -o cat --no-pager 2>/dev/null |
 section "Kernel errors, grouped (numbers masked)" "\`\`\`
 ${kerr:-none}
 \`\`\`"
+
+# --- launcher ----------------------------------------------------------------
+# The launcher mostly fails quietly: a QML error leaves a feature dead, and a
+# runaway helper loop only shows as CPU time. Group its warnings (URLs and long
+# numbers masked, QML line numbers kept), counting only those since the
+# installed shell.qml last changed (older ones came from code that's gone), and
+# work out each long run's average CPU from systemd's "Consumed ... CPU time
+# over ... wall clock time" line.
+if systemctl --user cat agent-launcher.service >/dev/null 2>&1; then
+    lj=$(journalctl --user -u agent-launcher.service --since "$SINCE" -o cat --no-pager 2>/dev/null |
+         sed -E 's/\x1b\[[0-9;]*m//g')
+    qml=${XDG_DATA_HOME:-$HOME/.local/share}/agent-kit/launcher/shell.qml
+    wsince=$SINCE
+    if [ -f "$qml" ] && (( $(stat -c %Y "$qml") > $(date -d "$DAYS days ago" +%s) )); then
+        wsince="@$(stat -c %Y "$qml")"
+    fi
+    lwarn=$(journalctl --user -u agent-launcher.service --since "$wsince" -o cat --no-pager 2>/dev/null |
+        sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '^ *(WARN|ERROR)' |
+        sed -E 's/^ +//; s/ +/ /g; s#file://[^ ]*#<url>#g; s/[0-9]{5,}(\.[0-9]+)?/N/g' |
+        sort | uniq -c | sort -rn)
+    while read -r n msg; do
+        [ -n "${msg:-}" ] && add attention "launcher: ${msg:0:160} x$n"
+    done <<<"$lwarn"
+
+    # "3h 30min 59.561s" / "743ms" -> seconds
+    secs() { awk '{ t = 0; for (i = 1; i <= NF; i++) { v = $i + 0
+        if ($i ~ /ms$/) t += v / 1000; else if ($i ~ /min$/) t += v * 60; else if ($i ~ /h$/) t += v * 3600
+        else if ($i ~ /d$/) t += v * 86400; else if ($i ~ /us$/) t += v / 1e6; else t += v }
+        printf "%.1f", t }' <<<"$1"; }
+    runs=""
+    while IFS='|' read -r cpu wall peak; do
+        [ -n "$wall" ] || continue
+        c=$(secs "$cpu"); w=$(secs "$wall")
+        awk -v w="$w" 'BEGIN { exit !(w >= 600) }' || continue    # restarts while testing
+        runs+="$(awk -v c="$c" -v w="$w" 'BEGIN { printf "%5.1f%%", (w > 0 ? 100 * c / w : 0) }')  ${cpu} over ${wall}, peak ${peak}"$'\n'
+        # a run long enough to judge, busier than a launcher that sits hidden ever is
+        if awk -v c="$c" -v w="$w" 'BEGIN { exit !(w >= 600 && c / w > 0.05) }'; then
+            add attention "launcher averaged $(awk -v c="$c" -v w="$w" 'BEGIN { printf "%.0f", 100 * c / w }')% CPU over a ${wall} run (normally under 1%)"
+        fi
+    done < <(sed -n 's/.*agent-launcher\.service: Consumed \(.*\) CPU time over \(.*\) wall clock time, \(.*\) memory peak\.$/\1|\2|\3/p' <<<"$lj")
+    # the run still going
+    cpu_ns=$(systemctl --user show -p CPUUsageNSec --value agent-launcher.service 2>/dev/null)
+    since_us=$(systemctl --user show -p ActiveEnterTimestampMonotonic --value agent-launcher.service 2>/dev/null)
+    now_s=$(python3 -c 'import time; print(time.monotonic())' 2>/dev/null)
+    if [[ ${cpu_ns:-} =~ ^[0-9]+$ && ${since_us:-0} -gt 0 && -n $now_s ]]; then
+        read -r pct wall_m < <(awk -v c="$cpu_ns" -v s="$since_us" -v n="$now_s" \
+            'BEGIN { w = n - s / 1e6; printf "%.1f %d\n", (w > 0 ? 100 * c / 1e9 / w : 0), w / 60 }')
+        runs+="$(printf '%5s%%' "$pct")  now: running ${wall_m} min"$'\n'
+        if awk -v p="$pct" -v m="$wall_m" 'BEGIN { exit !(m >= 10 && p > 5) }'; then
+            add problem "launcher is using ${pct}% CPU on average right now (normally under 1%)"
+        fi
+    fi
+    runs=$(sed '/^$/d' <<<"$runs" | tail -11)$'\n'
+    section "Launcher (agent-launcher.service)" "Warnings since $( [ "$wsince" = "$SINCE" ] && echo "$DAYS days ago" || date -d "$wsince" '+%Y-%m-%d %H:%M (last launcher install)'), grouped:
+\`\`\`
+${lwarn:-none}
+\`\`\`
+Average CPU of runs over 10 minutes, newest last (memory peaks include \`claude -p\` from quick answers):
+\`\`\`
+${runs:-no runs}\`\`\`"
+fi
 
 # --- disks and temperatures --------------------------------------------------
 disks=$(df -l -P -x tmpfs -x devtmpfs -x efivarfs -x overlay -x squashfs 2>/dev/null |

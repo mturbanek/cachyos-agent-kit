@@ -3,3 +3,6 @@
 
 # Plasma's splash screen exits with status 1 at every login
 org\.kde\.KSplash@
+
+# Quickshell (launcher) asks the portal for an app ID the connection already has, at every start
+launcher: WARN qt\.qpa\.services: Failed to register with host portal

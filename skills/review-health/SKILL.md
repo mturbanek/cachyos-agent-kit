@@ -1,6 +1,6 @@
 ---
 name: review-health
-description: Review the weekly health-check report - failed units, crashes, suspends that never woke, disks, temperatures, SMART, updates, .pacnew files, backups - and say what actually needs doing. Use when given a health-check report path from the "Health check" notification, or when the user asks how the system has been doing this week.
+description: Review the weekly health-check report - failed units, crashes, suspends that never woke, launcher errors, disks, temperatures, SMART, updates, .pacnew files, backups - and say what actually needs doing. Use when given a health-check report path from the "Health check" notification, or when the user asks how the system has been doing this week.
 argument-hint: [report.md]
 ---
 
@@ -17,6 +17,7 @@ Work read-only. Never run `sudo`, install or remove packages, or restart system 
 - **Unit failures**: `journalctl -u <unit>` (or `--user -u`) around each failure. Note when it happened (boot, login, suspend, resume, shutdown) and whether it recovered on its own (a restart that succeeded, or a later run that worked). Recovered and harmless is one line. Recurring and user-visible is a finding.
 - **Crashes**: `coredumpctl list` / `coredumpctl info <pid>`. For a crash worth digging into, offer `/diagnose-crash <pid>` rather than doing the full diagnosis here. Crashes at shutdown or on quit are usually harmless.
 - **Suspend never woke / unclean shutdown**: compare `journalctl --list-boots` with `last -x`. A boot that ends at "Performing sleep operation" with no "returned from sleep" is a hang during sleep or wake. Say what the logs can and can't show.
+- **Launcher** (agent-kit's `agent-launcher.service`, when installed): warnings are grouped since the last launcher install, so each one comes from the code running now. Find the line in `~/.local/share/agent-kit/launcher/shell.qml` (the `@shell.qml[line:col]` in the message) and say what's broken for the user. High average CPU over a long run means a helper respawning or a busy timer: check `systemctl --user status agent-launcher` for child processes. A fix goes into the agent-kit repo, and `tests/launcher-smoke` should pass before it's installed.
 - **Disks, temperatures, SMART**: confirm with `df -h`, `sensors`, `journalctl -u smartd`. SMART warnings always come first.
 - **.pacnew files**: what each one controls, and whether a cleanup script already exists in `~/work`.
 - **Backups**: if the last backup is old, check whether the NAS is mounted and Kup is still scheduled.
