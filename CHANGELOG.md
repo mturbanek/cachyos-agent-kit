@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.14.2 — 2026-11-21
+- Launcher, peek drawer: when `launcher-peek` gave no answer (crash, timeout),
+  the launcher respawned it in a tight loop while the selection stayed put
+  (~2,500 processes a second in a test). It now reruns only when the selection
+  has moved on, and hides the drawer for a failed preview.
+- `launcher-peek` always answers with JSON (`{"kind": "none"}` on any error)
+  and skips transcript lines that aren't objects.
+- Peek thumbnails unused for 30 days are pruned from `~/.cache/agent-kit/peek`.
+
 ## 2.14.1 — 2026-11-21
 - Launcher, peek drawer: image previews load again. 2.14.0 keyed peek
   requests as `f:<path>` and the image URL was built from that key

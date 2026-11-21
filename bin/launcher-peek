@@ -19,6 +19,7 @@
 Thumbnails go to ~/.cache/agent-kit/peek, keyed by path and mtime, so a
 file is rendered once until it changes. Rendering is capped at a few
 seconds; on failure the panel just shows the file's details.
+Thumbnails unused for 30 days are deleted when a new one is made.
 """
 import glob
 import hashlib
@@ -31,6 +32,7 @@ import mimetypes
 import os
 import subprocess
 import sys
+import time
 
 TEXT_BYTES = 6000
 TEXT_LINES = 40
@@ -46,13 +48,27 @@ def thumb(path, st, cmd):
     key = hashlib.md5(f"{path}\0{st.st_mtime_ns}".encode()).hexdigest()
     out = os.path.join(CACHE, key + ".png")
     if os.path.exists(out):
+        os.utime(out)       # last used: keeps it out of the prune below
         return out
+    prune()
     try:
         subprocess.run(cmd(out), timeout=4, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError):
         return ""
     return out if os.path.exists(out) else ""
+
+
+def prune(days=30):
+    """Drop thumbnails unused for a month (an edited file leaves its old one behind)."""
+    cutoff = time.time() - days * 86400
+    try:
+        with os.scandir(CACHE) as it:
+            for e in it:
+                if e.name.endswith(".png") and e.stat().st_mtime < cutoff:
+                    os.unlink(e.path)
+    except OSError:
+        pass
 
 
 def looks_text(head):
@@ -106,8 +122,12 @@ def session(sid):
             e = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(e, dict):
+            continue
         cwd = e.get("cwd") or cwd
-        msg = e.get("message") or {}
+        msg = e.get("message")
+        if not isinstance(msg, dict):
+            msg = {}
         if e.get("type") == "user" and not e.get("isMeta"):
             p = prompt_text(msg.get("content"))
             if p:
@@ -171,6 +191,14 @@ def app_files(app_id, exe):
 
 
 def main():
+    # always answer with JSON: the launcher hides the drawer on {"kind": "none"}
+    try:
+        run()
+    except Exception as e:      # a vanished file, an odd transcript line, a locked database
+        print(json.dumps({"kind": "none", "error": f"{type(e).__name__}: {e}"[:200]}))
+
+
+def run():
     if sys.argv[1] == "--session":
         print(json.dumps(session(sys.argv[2])))
         return

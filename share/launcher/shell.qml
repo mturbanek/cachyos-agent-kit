@@ -477,15 +477,18 @@ ShellRoot {
         property string file: ""      // the real path, for file requests
         stdout: StdioCollector {
             onStreamFinished: {
-                try {
-                    const d = JSON.parse(this.text);
-                    d.key = peekProc.key;
-                    d.path = peekProc.file;
-                    root.peek = d;
-                } catch (e) {}
+                let d;
+                try { d = JSON.parse(this.text); } catch (e) {}
+                // no answer (crashed, timed out): hide the drawer rather than keep the old preview
+                if (!d || typeof d !== "object") d = { kind: "none" };
+                d.key = peekProc.key;
+                d.path = peekProc.file;
+                root.peek = d;
             }
         }
-        onExited: if (root.peekWant && (!root.peek || root.peek.key !== root.peekWant)) root.loadPeek()
+        // only rerun when the selection moved on while this ran; comparing with the
+        // answer instead respawned a failing request thousands of times a second
+        onExited: if (root.peekWant && root.peekWant !== peekProc.key) root.loadPeek()
     }
     function fileUrl(p) { return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F"); }
     function humanSize(b) {
