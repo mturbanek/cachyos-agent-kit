@@ -90,6 +90,7 @@ echo "launcher-smoke: $REPO (v$VERSION)"
 
 ipc open ""
 expect "opens, showing apps" '.shown and (.results | length) > 0'
+expect "blurs behind the card" '.win.blurRegion and .win.blurStripsOn > 0'
 expect "footer version is $VERSION" ".version == \"$VERSION\""
 # Quickshell reports a screens change just after startup; re-homing the window
 # for it closed a launcher opened that early (2.14.3 and before)
@@ -139,6 +140,8 @@ ln -sf "$REPO/bin/launcher-peek" "$BIN/launcher-peek"
 
 ipc close
 expect "closes" '.shown | not'
+# 2.16.0 and before left the parked strips as a frosted patch on the desktop
+expect "no blur left once closed" '.win.layer == "background" and (.win.blurRegion | not)'
 
 # anything the QML engine complained about (the portal line is Quickshell's own noise)
 WARN=$(journalctl --user -u "$UNIT" --since "$SINCE" -o cat --no-pager \

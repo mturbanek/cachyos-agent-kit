@@ -203,6 +203,20 @@ ShellRoot {
         root.rehomes++;
     }
     property int rehomes: 0
+    // debugging/tests: the window's layer, the card's visibility and what's blurred
+    function winState() {
+        const st = blurStrips.instances;
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, on = 0;
+        for (const r of st) {
+            if (r.on) on++;
+            x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
+            x1 = Math.max(x1, r.x + r.width); y1 = Math.max(y1, r.y + r.height);
+        }
+        return { layer: win.WlrLayershell.layer === WlrLayer.Overlay ? "overlay" : "background",
+                 opacity: Math.round(card.opacity * 1000) / 1000, cardY: card.y, glide: card.glide,
+                 blurStripsOn: on, blurBox: [x0, y0, x1 - x0, y1 - y0], blurRegion: !!win.BackgroundEffect.blurRegion,
+                 masked: !!win.mask.item };
+    }
     Connections {
         target: Quickshell
         function onScreensChanged() { rehomeLater.restart(); }
@@ -236,6 +250,7 @@ ShellRoot {
                                     peek: root.peek ? { kind: root.peek.kind, key: root.peek.key, thumb: root.peek.thumb || "",
                                                         unreadable: !!root.peek.unreadable } : null,
                                     peekVisible: root.peekVisible, peekSrc: peekImg.src, peekInfo: root.peekInfo(root.peek),
+                                    win: root.winState(),
                                     answer: { text: root.answer, busy: root.answering, err: root.answerErr },
                                     voice: { has: root.hasVoice, listening: root.listening, vox: root.voxState, note: root.voiceNote } });
         }
@@ -1775,7 +1790,9 @@ ShellRoot {
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         mask: Region { item: root.shown ? outside : null }
-        WlrLayershell.layer: root.shown || card.opacity > 0 || fling.running ? WlrLayer.Overlay : WlrLayer.Background
+        // on screen at all: open, fading out, or the launch fling still flying
+        readonly property bool drawn: root.shown || card.opacity > 0 || fling.running
+        WlrLayershell.layer: drawn ? WlrLayer.Overlay : WlrLayer.Background
         WlrLayershell.namespace: "agent-launcher"
         // Frosted glass: the compositor blurs whatever is behind the card.
         // Regions are only rectangles, so the slanted card is blurred as a stack
@@ -1783,7 +1800,11 @@ ShellRoot {
         // Strips 0–199 cover the card; 200–279 the peek drawer, as far as it's
         // pulled out (see peekPane). One list: a second Variants, joined or
         // nested as a sub-region, got no blur.
-        BackgroundEffect.blurRegion: Region { regions: blurStrips.instances }
+        // While hidden there's no blur region at all: the parked strips (below)
+        // left a small frosted patch on the desktop, above the wallpaper on the
+        // background layer, until a click on the desktop covered it.
+        BackgroundEffect.blurRegion: drawn ? blurAll : null
+        Region { id: blurAll; regions: blurStrips.instances }
         Variants {
             id: blurStrips
             model: Array.from({ length: 280 }, (_, i) => i)

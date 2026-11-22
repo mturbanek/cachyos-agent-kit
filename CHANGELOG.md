@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.16.1 — 2026-11-21
+- Launcher: closing it left a small frosted rectangle on the desktop. The blur
+  strips fold onto a 40×16 patch when unused, and the window kept that blur
+  region while hidden on the background layer, above the wallpaper, until a
+  click on the desktop covered it. The window now has no blur region while
+  it's hidden.
+- `state()` reports the window (layer, card opacity, blur strips and region),
+  and the smoke test checks the blur is there when open and gone when closed.
+
 ## 2.16.0 — 2026-11-21
 - Weekly health check covers the launcher: its QML warnings and errors since
   the last launcher install, grouped (a broken feature usually only shows
