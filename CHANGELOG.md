@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.16.2 — 2026-11-22
+- README: a demo GIF of the launcher going through every mode
+  (`docs/launcher-demo.gif`).
+
 ## 2.16.1 — 2026-11-21
 - Launcher: closing it left a small frosted rectangle on the desktop. The blur
   strips fold onto a 40×16 patch when unused, and the window kept that blur

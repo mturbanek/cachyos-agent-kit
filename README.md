@@ -60,6 +60,8 @@ This endpoint is undocumented and may change.
 
 ## Launcher
 
+![The launcher sliding through its modes: apps, run, windows, Claude sessions, ask Claude, calculate, emoji](docs/launcher-demo.gif)
+
 `Meta+Space` opens it; `Esc`, the key again, or a click outside closes it. Type to search:
 
 | Type | Does |
