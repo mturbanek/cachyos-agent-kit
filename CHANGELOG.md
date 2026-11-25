@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.17.0 — 2026-11-24
+- **Slant**, an Alt+Tab switcher in the launcher's style (`kwin/slant`, KWin
+  task switcher `agent-kit-slant`). Floating glass tiles cut to the
+  launcher's lean, each with a soft shadow; the selected window sits in the
+  middle with a rim and glow in the Plasma accent color (`Kirigami.Theme
+  .focusColor`, the accent itself; `highlightColor` is a darker shade), and
+  neighbours shrink and darken. Opening, the tiles fall in from above the top
+  of the screen, the selected one first, each at its own speed and tilt,
+  landing a touch low and settling; a shine then sweeps across the selected
+  tile. The row leans into the motion as it slides and springs back upright.
+  The title sits on a small slanted chip. No sounds: it runs inside KWin.
+- install.sh installs it with `kpackagetool6` but doesn't select it; it
+  points you at System Settings → Task Switcher if it isn't selected.
+
 ## 2.16.2 — 2026-11-22
 - README: a demo GIF of the launcher going through every mode
   (`docs/launcher-demo.gif`).

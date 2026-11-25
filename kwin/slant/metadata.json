@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Authors": [{ "Name": "agent-kit" }],
+        "Description": "Floating slanted glass tiles of your windows that fall into place, in the agent-kit launcher's style",
+        "Icon": "preferences-system-windows-switcher-thumbnail-grid",
+        "Id": "agent-kit-slant",
+        "License": "GPL",
+        "Name": "Slant"
+    },
+    "X-Plasma-API": "declarativeappletscript"
+}

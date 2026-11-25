@@ -94,7 +94,15 @@ kbuildsycoca6 >/dev/null 2>&1 || true
 kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 ||
     kpackagetool6 -t Plasma/Applet -i plasmoid >/dev/null
 
+# Slant Alt+Tab switcher: installed, not selected. Pick it in System Settings →
+# Window Management → Task Switcher. KWin caches switcher QML until it restarts,
+# so an update shows after the next login.
+kpackagetool6 -t KWin/WindowSwitcher -u kwin/slant >/dev/null 2>&1 ||
+    kpackagetool6 -t KWin/WindowSwitcher -i kwin/slant >/dev/null
+
 echo "Installed. Open a new fish shell for the cx/cxc/cxa abbreviations."
+[ "$(kreadconfig6 --file kwinrc --group TabBox --key LayoutName)" = agent-kit-slant ] ||
+    echo "Optional: pick \"Slant\" in System Settings → Window Management → Task Switcher for the Alt+Tab switcher."
 command -v wl-paste >/dev/null ||
     echo "Optional: install wl-clipboard so Ask Claude can take clipboard images (needed for Copy Text)."
 if [ -z "$LAUNCHER" ]; then

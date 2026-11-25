@@ -14,6 +14,7 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **Crash handoff:** when one of your processes dumps core, a notification offers **Diagnose**, which opens Claude Code on the crash with the `diagnose-crash` skill.
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
+- **Slant Alt+Tab switcher:** floating slanted glass tiles of your windows that fall into place from the top of the screen, each at its own speed and tilt; the selected window glows in your accent color and the row leans as it slides. Pick it in System Settings → Task Switcher.
 - **Tiling (opt-in):** `kde-tiling install` gives Plasma Omarchy-style tiling and keys with Polonium: `Meta+1…5` desktops, `Meta+arrows` focus, `Meta+Return` terminal, `Meta+W` close. `kde-tiling restore` undoes all of it.
 - **fish abbreviations:** `cx` (claude, auto mode), `cxc` (continue last session), `cxa` (new agent window).
 
@@ -101,6 +102,16 @@ With the box empty it shows your 3 most-used apps, then every other app A–Z; t
 It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme and accent color, live.
 
 **Testing changes:** `tests/launcher-smoke` runs this checkout's launcher and `bin/` in a throwaway Quickshell instance (sounds off) and drives it over IPC: it opens and stays open, finds an app, calculates, walks a folder, previews an image, a text file, a folder and an unreadable folder, survives a failing `launcher-peek`, closes, and leaves no QML warnings in its log. Its window shows for about 15 s. Run it before installing a launcher change; it needs `jq`.
+
+## Alt+Tab switcher (Slant)
+
+`./install.sh` installs **Slant**, a KWin task switcher in the launcher's style, but leaves your current one selected. Pick it in System Settings → Window Management → Task Switcher (or `kwriteconfig6 --file kwinrc --group TabBox --key LayoutName agent-kit-slant && qdbus6 org.kde.KWin /KWin reconfigure`).
+
+- Each window is a floating glass tile cut to the launcher's lean, with its live thumbnail and app icon. The selected one sits in the middle at full size with a rim and glow in your Plasma accent color (it follows the wallpaper accent when that's on); neighbours shrink and darken, and the ends fade out.
+- Opening, the tiles fall in from above the top of the screen, the selected one first, each at its own speed and tilted its own way, and straighten as they land; then a shine sweeps across the selected tile. The whole entrance takes about 0.7 s, and `Tab` or releasing `Alt` works during it.
+- `Tab`/`Shift+Tab` (and `←`/`→`) slide the row; the tiles lean into the motion and spring back upright when it stops. The window title sits on a small chip under the selected tile. Click a tile to switch to it.
+
+It runs inside KWin, so it sticks to QtQuick (no sounds). KWin caches a switcher's QML until KWin restarts, so after updating it, log out and back in to see the change; to try edits right away, install a copy under a new `Id` and select that.
 
 ## Tiling (opt-in)
 
