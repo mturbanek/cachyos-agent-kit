@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.18.0 — 2026-11-26
+- **OLED screensaver** (opt-in, `agent-screensaver.service`, `share/screensaver/`):
+  slow aurora curtains on black with a dim wandering 12-hour clock, colored by time of
+  day (the Plasma accent by day). Shows after 3 minutes idle (Quickshell
+  IdleMonitor), but not while a Wayland idle inhibitor or a Plasma
+  inhibition (PowerDevil `HasInhibition(4)`, which is what
+  `org.freedesktop.ScreenSaver` callers like games get) is active, nor over
+  the lock screen. Any input dismisses it, and the waking key is swallowed.
+  Drawn at a third of the resolution, 24 fps.
+- install.sh installs it (compiling the shader with qsb when available) but
+  doesn't enable it; the README has the Plasma timings it needs (no
+  dimming, lock at screen-off). Testing IPC: `ipc call screensaver
+  start|stop|state` (not `show`: qs takes that as its own `ipc show`).
+
 ## 2.17.0 — 2026-11-24
 - **Slant**, an Alt+Tab switcher in the launcher's style (`kwin/slant`, KWin
   task switcher `agent-kit-slant`). Floating glass tiles cut to the

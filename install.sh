@@ -48,6 +48,17 @@ if command -v qs >/dev/null; then
     install -m644 share/launcher/sounds/*.wav "$HOME/.local/share/agent-kit/launcher/sounds/"
     sed "s|@BIN@|$BIN|" applications/agent-launcher.desktop >"$HOME/.local/share/applications/agent-launcher.desktop"
     install -m644 systemd/agent-launcher.service "$HOME/.config/systemd/user/"
+    # Screensaver: installed, not enabled (see README "Screensaver"). The shader
+    # is compiled here when qsb is around, else the prebuilt one is used.
+    mkdir -p "$HOME/.local/share/agent-kit/screensaver"
+    install -m644 share/screensaver/shell.qml "$HOME/.local/share/agent-kit/screensaver/"
+    if [ -x /usr/lib/qt6/bin/qsb ]; then
+        /usr/lib/qt6/bin/qsb --glsl "100es,120,150" --hlsl 50 --msl 12 \
+            -o "$HOME/.local/share/agent-kit/screensaver/aurora.frag.qsb" share/screensaver/aurora.frag
+    else
+        install -m644 share/screensaver/aurora.frag.qsb "$HOME/.local/share/agent-kit/screensaver/"
+    fi
+    install -m644 systemd/agent-screensaver.service "$HOME/.config/systemd/user/"
 fi
 [ -e "$HOME/.config/agent-kit/update-noise" ] ||
     install -m644 share/update-noise "$HOME/.config/agent-kit/"
@@ -79,6 +90,9 @@ systemctl --user enable --now health-check.timer
 if [ -n "$LAUNCHER" ]; then
     systemctl --user enable agent-launcher.service
     systemctl --user restart agent-launcher.service
+    # a running screensaver keeps its old shader cached: restart it to pick up changes
+    ! systemctl --user is-active --quiet agent-screensaver.service ||
+        systemctl --user restart agent-screensaver.service
 fi
 
 # KDE must know new launchers before their keys are pressed, or kglobalaccel
@@ -112,6 +126,8 @@ else
         echo "Optional: install libqalculate so the launcher can calculate (= 3 ft to cm, or just 2+2)."
     command -v sqlite3 >/dev/null ||
         echo "Optional: install sqlite so the launcher ranks apps by how often KDE has launched them."
+    systemctl --user is-enabled --quiet agent-screensaver.service 2>/dev/null ||
+        echo "Optional: an OLED screensaver is installed; see README \"Screensaver\" to turn it on."
     [ -x "$BIN/voxtype" ] ||
         echo "Optional: voice/install.sh adds voice input to the launcher (Alt+Z; ~1.6 GB model)."
 fi
