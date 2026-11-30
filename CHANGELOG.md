@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.20.0 — 2026-11-30
+- **Motion tokens:** the launcher's UI animations take their timing from one
+  table (`root.mo`) instead of numbers of their own: spatial (moving, popping
+  in; springy), smooth (heights and resizes; decelerates), effect (opacity and
+  colour; never overshoots) and exit (leaving; accelerates), each fast,
+  default or slow, each a duration plus a cubic Bézier. Structured after
+  Material 3 Expressive, but the spatial curves are the launcher's own: M3's
+  overshoot only 1–2% and flattened the card's landing and the lean, so they
+  peak at 13% (fast), 7% (default) and 11% (slow), close to what was tuned by
+  hand. Pops are a little calmer than before; the highlight's trailing edge
+  springs a little more. Character and ambient motion stays hand-timed (the
+  robot, glyph tricks, shake, calculator pop, shine, blinks, pulses, the door
+  and the card resize in step with it, fling, sparks).
+- `AGENT_LAUNCHER_MOTION_SPEED` scales every token (`0.8` quicker, `1.5`
+  slower, `plasma` follows Plasma's animation speed). Not Plasma's by default:
+  it's often turned way down for snappy windows, which would cut the springs
+  to a flicker. `ipc call launcher state` reports `motionSpeed`.
+- Power buttons are legible again: 2.19.0 dimmed them to 38% and they
+  smudged together; now 85% (100% on hover) at 18 px.
+
 ## 2.19.0 — 2026-11-30
 - **New launcher look** (the "fresh" style, now the default): a 1 px edge lit
   from above, bright and tinted at the top and fading down the sides; a wash

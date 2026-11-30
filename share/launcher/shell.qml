@@ -130,7 +130,7 @@ ShellRoot {
     }
 
     property color cTint: cMode                 // cMode, cross-faded
-    Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on cTint { ColorAnimation { duration: root.mo.effectSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectSlow.c } }
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
 
     // ---- style: "fresh" (default since 2.19.0) or "classic" (the look before) --
@@ -153,6 +153,47 @@ ShellRoot {
     readonly property string glyphFont: "MesloLGL Nerd Font Propo"
     readonly property string emojiFont: "Noto Color Emoji"
 
+    // ---- motion tokens ------------------------------------------------------
+    // UI animations take their timing from these instead of numbers of their
+    // own, structured after Material 3 Expressive (as Caelestia's Anim is). Each token is
+    // a duration (d, ms) and a cubic Bézier (c) together; set both from the same
+    // token, never one half alone.
+    //   spatial  moving, popping in: springy, overshoots a little
+    //   smooth   moving where a bounce would look wrong (heights, a resize): decelerates
+    //   effect   opacity and colour: never overshoots (a fade that overshoots flickers)
+    //   exit     leaving: accelerates away
+    // The spatial curves are the launcher's own, springier than M3's (whose
+    // default/slow overshoot only 1-2% and flattened the card's landing and the
+    // lean): peaks of 13% (fast: chips, icons), 7% (default: moves) and 11%
+    // (slow: the lean straightening), matching what was tuned by hand before.
+    // Durations scale with AGENT_LAUNCHER_MOTION_SPEED (e.g. 0.8 quicker, 1.5
+    // slower; "plasma" follows Plasma's AnimationDurationFactor). Not Plasma's by
+    // default: it's often turned way down for snappy windows (0.25 here), which
+    // would cut the launcher's springs to a flicker.
+    // Hand-timed on purpose: the robot, the mode glyph's tricks, the icon
+    // wiggle, the card shake, the calculator pop, the shine, bobs, blinks,
+    // pulses, the skeleton, the mic bars, the door (the card resizes on its
+    // timing), the fling and the sparks.
+    readonly property string speedEnv: Quickshell.env("AGENT_LAUNCHER_MOTION_SPEED") || ""
+    property real speed: speedEnv && speedEnv !== "plasma" && Number(speedEnv) > 0 ? Number(speedEnv) : 1
+    readonly property var mo: {
+        const t = (ms, c) => ({ d: Math.max(1, Math.round(ms * speed)), c: c.concat([1, 1]) });
+        const decel = [0.05, 0.7, 0.1, 1.0];
+        return {
+            spatialFast:    t(220, [0.34, 1.66, 0.60, 1.00]),
+            spatialDefault: t(320, [0.20, 1.46, 0.60, 1.00]),
+            spatialSlow:    t(420, [0.34, 1.60, 0.60, 1.00]),
+            smoothFast:     t(120, decel),
+            smoothDefault:  t(200, decel),
+            smoothSlow:     t(320, decel),
+            effectFast:     t(120, [0.31, 0.94, 0.34, 1.00]),
+            effectDefault:  t(180, [0.34, 0.80, 0.34, 1.00]),
+            effectSlow:     t(260, [0.34, 0.88, 0.34, 1.00]),
+            exitFast:       t(130, [0.3, 0, 0.8, 0.15]),
+            exitDefault:    t(190, [0.3, 0, 0.8, 0.15])
+        };
+    }
+
     // Colors, and motion off when Plasma's animation speed is set to instant.
     property bool motion: true
     FileView {
@@ -164,6 +205,7 @@ ShellRoot {
             const t = text();
             const m = /^AnimationDurationFactor=([\d.]+)/m.exec(t);
             root.motion = !m || Number(m[1]) > 0;
+            if (root.speedEnv === "plasma") root.speed = m && Number(m[1]) > 0 ? Number(m[1]) : 1;
             root.applyScheme(t);
         }
     }
@@ -258,7 +300,7 @@ ShellRoot {
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text, prefix: root.prefix,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
-                                    mode: root.mode, sel: root.sel, version: root.kitVersion, font: root.uiFont, style: root.fresh ? "fresh" : "classic",
+                                    mode: root.mode, sel: root.sel, version: root.kitVersion, font: root.uiFont, style: root.fresh ? "fresh" : "classic", motionSpeed: root.motion ? root.speed : 0,
                                     peek: root.peek ? { kind: root.peek.kind, key: root.peek.key, thumb: root.peek.thumb || "",
                                                         unreadable: !!root.peek.unreadable } : null,
                                     peekVisible: root.peekVisible, peekSrc: peekImg.src, peekInfo: root.peekInfo(root.peek),
@@ -1914,15 +1956,17 @@ ShellRoot {
                 Transition {
                     to: "on"
                     enabled: root.motion
-                    NumberAnimation { property: "opacity"; duration: 140; easing.type: Easing.OutCubic }
-                    NumberAnimation { properties: "scale,y,glide"; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
-                    NumberAnimation { target: root; property: "slant"; duration: 380; easing.type: Easing.OutBack; easing.overshoot: 1.8 }
+                    NumberAnimation { property: "opacity"; duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c }
+                    NumberAnimation { properties: "scale,y,glide"; duration: root.mo.spatialDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialDefault.c }
+                    NumberAnimation { target: root; property: "slant"; duration: root.mo.spatialSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialSlow.c }
                 },
                 Transition {
                     to: "off"
                     enabled: root.motion
-                    NumberAnimation { properties: "opacity,scale,y,glide"; duration: root.launched ? 190 : 130; easing.type: Easing.InCubic }
-                    NumberAnimation { target: root; property: "slant"; duration: root.launched ? 190 : 130; easing.type: Easing.InCubic }
+                    NumberAnimation { properties: "opacity,scale,y,glide"; duration: root.launched ? root.mo.exitDefault.d : root.mo.exitFast.d
+                                       easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.exitFast.c }
+                    NumberAnimation { target: root; property: "slant"; duration: root.launched ? root.mo.exitDefault.d : root.mo.exitFast.d
+                                       easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.exitFast.c }
                 }
             ]
 
@@ -1999,7 +2043,7 @@ ShellRoot {
                     return 200;
                 }
                 property real ph: Math.round(Math.min(maxH, Math.max(120, needH)))
-                Behavior on ph { enabled: root.motion && peekPane.t > 0.9; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                Behavior on ph { enabled: root.motion && peekPane.t > 0.9; NumberAnimation { duration: root.mo.smoothDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.smoothDefault.c } }
                 readonly property real pw: 400
                 readonly property real radius: 16
                 readonly property real k: root.slant
@@ -2015,8 +2059,9 @@ ShellRoot {
                 property real t: root.peekVisible ? 1 : 0
                 Behavior on t {
                     enabled: root.motion
-                    NumberAnimation { duration: root.peekVisible ? 340 : 170
-                                      easing.type: root.peekVisible ? Easing.OutBack : Easing.InCubic; easing.overshoot: 1.1 }
+                    NumberAnimation { duration: root.peekVisible ? root.mo.spatialDefault.d : root.mo.exitFast.d
+                                      easing.type: Easing.BezierSpline
+                                      easing.bezierCurve: root.peekVisible ? root.mo.spatialDefault.c : root.mo.exitFast.c }
                 }
                 readonly property real reveal: pw * t
                 visible: t > 0.005
@@ -2046,7 +2091,7 @@ ShellRoot {
                     target: root
                     function onPeekChanged() { if (root.motion && peekPane.visible) peekFade.restart(); }
                 }
-                NumberAnimation { id: peekFade; target: peekPane; property: "fade"; from: 0.25; to: 1; duration: 200; easing.type: Easing.OutCubic }
+                NumberAnimation { id: peekFade; target: peekPane; property: "fade"; from: 0.25; to: 1; duration: root.mo.effectDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectDefault.c }
 
                 readonly property var d: root.peek
                 readonly property real innerW: pw - 44
@@ -2292,7 +2337,7 @@ ShellRoot {
                                 anchors.fill: parent
                                 radius: 8
                                 color: rf.on ? root.tint(root.cTint, 0.22) : rfArea.containsMouse ? root.tint(root.cFg, 0.06) : "transparent"
-                                Behavior on color { enabled: root.motion; ColorAnimation { duration: 120 } }
+                                Behavior on color { enabled: root.motion; ColorAnimation { duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c } }
                             }
                             Text {
                                 x: 10; anchors.verticalCenter: parent.verticalCenter
@@ -2779,8 +2824,8 @@ ShellRoot {
                                         }
                                         ParallelAnimation {
                                             id: hintIn
-                                            NumberAnimation { target: hint; property: "opacity"; from: 0; to: 1; duration: 260; easing.type: Easing.OutCubic }
-                                            NumberAnimation { target: hint; property: "x"; from: 14; to: 0; duration: 340; easing.type: Easing.OutBack; easing.overshoot: 2 }
+                                            NumberAnimation { target: hint; property: "opacity"; from: 0; to: 1; duration: root.mo.effectSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectSlow.c }
+                                            NumberAnimation { target: hint; property: "x"; from: 14; to: 0; duration: root.mo.spatialDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialDefault.c }
                                         }
                                         color: root.cMuted
                                         font.family: root.uiFont
@@ -2848,7 +2893,7 @@ ShellRoot {
                                     scale: visible ? 1 : 0.6
                                     Behavior on scale {
                                         enabled: root.motion
-                                        NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                                        NumberAnimation { duration: root.mo.spatialFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialFast.c }
                                     }
                                     Text {
                                         id: chipText
@@ -2934,7 +2979,7 @@ ShellRoot {
                                 clip: true
                                 height: !visible ? 0 : skeleton.visible ? 78
                                       : errLine.visible ? 46 : Math.min(answerCol.height, 340) + 24
-                                Behavior on height { enabled: root.motion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                Behavior on height { enabled: root.motion; NumberAnimation { duration: root.mo.smoothDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.smoothDefault.c } }
 
                                 // waiting for the first words: shimmering placeholder lines
                                 Column {
@@ -3066,8 +3111,8 @@ ShellRoot {
                                 }
                                 ParallelAnimation {
                                     id: shrugIn
-                                    NumberAnimation { target: shrugRow; property: "opacity"; from: 0; to: 1; duration: 200 }
-                                    NumberAnimation { target: shrugShift; property: "y"; from: 8; to: 0; duration: 260; easing.type: Easing.OutBack; easing.overshoot: 2 }
+                                    NumberAnimation { target: shrugRow; property: "opacity"; from: 0; to: 1; duration: root.mo.effectDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectDefault.c }
+                                    NumberAnimation { target: shrugShift; property: "y"; from: 8; to: 0; duration: root.mo.spatialDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialDefault.c }
                                 }
                             }
 
@@ -3124,13 +3169,15 @@ ShellRoot {
                                     transform: Translate { x: list.rowLean(hl.y, hl.height) }
                                     Behavior on eTop {
                                         enabled: root.motion && root.shown
-                                        NumberAnimation { duration: hl.down ? 260 : 110; easing.type: hl.down ? Easing.OutBack : Easing.OutCubic
-                                                          easing.overshoot: 1.2 }
+                                        NumberAnimation { duration: hl.down ? root.mo.spatialDefault.d : root.mo.smoothFast.d
+                                                          easing.type: Easing.BezierSpline
+                                                          easing.bezierCurve: hl.down ? root.mo.spatialDefault.c : root.mo.smoothFast.c }
                                     }
                                     Behavior on eBot {
                                         enabled: root.motion && root.shown
-                                        NumberAnimation { duration: hl.down ? 110 : 260; easing.type: hl.down ? Easing.OutCubic : Easing.OutBack
-                                                          easing.overshoot: 1.2 }
+                                        NumberAnimation { duration: hl.down ? root.mo.smoothFast.d : root.mo.spatialDefault.d
+                                                          easing.type: Easing.BezierSpline
+                                                          easing.bezierCurve: hl.down ? root.mo.smoothFast.c : root.mo.spatialDefault.c }
                                     }
                                     // a little parallelogram of its own, on the card's lean
                                     // fresh: inset a little, a faint glow round it, lit along its top
@@ -3190,8 +3237,9 @@ ShellRoot {
                                 // during a door the card resizes on the door's timing, in step with it
                                 Behavior on height {
                                     NumberAnimation {
-                                        duration: root.doorOpen ? doorAnim.duration : 120
-                                        easing.type: root.doorOpen ? Easing.OutQuart : Easing.OutCubic
+                                        duration: root.doorOpen ? doorAnim.duration : root.mo.smoothFast.d
+                                        easing.type: root.doorOpen ? Easing.OutQuart : Easing.BezierSpline
+                                        easing.bezierCurve: root.mo.smoothFast.c
                                     }
                                 }
 
@@ -3236,11 +3284,11 @@ ShellRoot {
                                         id: cascade
                                         SequentialAnimation {
                                             PauseAnimation { duration: Math.min(row.index, 7) * 18 }
-                                            NumberAnimation { target: row; property: "opacity"; to: 1; duration: 140; easing.type: Easing.OutCubic }
+                                            NumberAnimation { target: row; property: "opacity"; to: 1; duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c }
                                         }
                                         SequentialAnimation {
                                             PauseAnimation { duration: Math.min(row.index, 7) * 18 }
-                                            NumberAnimation { target: rowShift; property: "x"; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                                            NumberAnimation { target: rowShift; property: "x"; to: 0; duration: root.mo.smoothDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.smoothDefault.c }
                                         }
                                     }
 
@@ -3262,7 +3310,7 @@ ShellRoot {
                                         visible: !!row.action && opacity > 0
                                         opacity: row.chip ? 1 : 0
                                         transform: Translate { id: actShift; x: row.chip ? 0 : 12 }
-                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: root.mo.effectDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectDefault.c } }
                                                 Connections {
                                             target: row
                                             function onChipChanged() {
@@ -3271,7 +3319,7 @@ ShellRoot {
                                                 actSlide.restart();
                                             }
                                         }
-                                        NumberAnimation { id: actSlide; target: actShift; property: "x"; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                                        NumberAnimation { id: actSlide; target: actShift; property: "x"; duration: root.mo.spatialFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialFast.c }
                                         Shape {
                                             anchors.fill: parent
                                             preferredRendererType: Shape.CurveRenderer
@@ -3327,7 +3375,7 @@ ShellRoot {
                                     Text {
                                         visible: !!row.modelData.caption
                                         opacity: row.chip ? 0 : 1      // the chip takes its place on the selected row
-                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 120 } }
+                                        Behavior on opacity { enabled: root.motion; NumberAnimation { duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c } }
                                         anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
                                         text: (row.modelData.caption || "").toUpperCase()
                                         color: root.cMuted
@@ -3346,7 +3394,7 @@ ShellRoot {
                                         scale: row.current ? (root.launched ? 1.45 : 1.14) : 1
                                         Behavior on scale {
                                             enabled: root.motion
-                                            NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 2.4 }
+                                            NumberAnimation { duration: root.mo.spatialFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialFast.c }
                                         }
                                         Text {
                                             anchors.centerIn: parent
@@ -3471,17 +3519,17 @@ ShellRoot {
                                             required property int index
                                             readonly property bool armed: root.powerArmed === modelData.kind
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: 26; height: 24; radius: 6
+                                            width: 28; height: 26; radius: 7
                                             color: armed ? root.tint(root.cRec, 0.35)
                                                  : pArea.containsMouse ? root.tint(root.cFg, 0.10) : "transparent"
                                             border.width: armed ? 1 : 0
                                             border.color: root.cRec
-                                            Behavior on color { enabled: root.motion; ColorAnimation { duration: 140 } }
+                                            Behavior on color { enabled: root.motion; ColorAnimation { duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c } }
                                             IconImage {
                                                 anchors.centerIn: parent
-                                                implicitSize: 16
+                                                implicitSize: 18
                                                 source: Quickshell.iconPath(pbtn.modelData.icon, "system-shutdown")
-                                                opacity: pbtn.armed || pArea.containsMouse ? 1 : root.fresh ? 0.38 : 0.6
+                                                opacity: pbtn.armed || pArea.containsMouse ? 1 : 0.85   // 0.38 (2.19.0) was too faint to read
                                             }
                                             // armed: a gentle pulse until the 3 s run out
                                             SequentialAnimation on scale {
@@ -3508,8 +3556,8 @@ ShellRoot {
                                                 border.color: root.tint(root.cFg, 0.14)
                                                 opacity: on ? 1 : 0
                                                 visible: opacity > 0
-                                                Behavior on opacity { enabled: root.motion; NumberAnimation { duration: 120 } }
-                                                Behavior on y { enabled: root.motion; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                                Behavior on opacity { enabled: root.motion; NumberAnimation { duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c } }
+                                                Behavior on y { enabled: root.motion; NumberAnimation { duration: root.mo.smoothDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.smoothDefault.c } }
                                                 Text {
                                                     id: tipText
                                                     anchors.centerIn: parent
@@ -3641,7 +3689,7 @@ ShellRoot {
                                 color: on ? root.cTint : root.tint(root.cFg, dotArea.containsMouse ? 0.5 : 0.22)
                                 Behavior on width {
                                     enabled: root.motion
-                                    NumberAnimation { duration: 340; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                                    NumberAnimation { duration: root.mo.spatialDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialDefault.c }
                                 }
                                 // breathes while Claude answers or the mic listens
                                 SequentialAnimation on opacity {
@@ -3736,7 +3784,7 @@ ShellRoot {
                 anchors.fill: box
                 preferredRendererType: Shape.CurveRenderer
                 opacity: active ? 1 : 0.7
-                Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: root.mo.effectSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectSlow.c } }
 
                 ShapePath {
                     strokeWidth: -1
