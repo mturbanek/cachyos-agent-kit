@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.21.0 — 2026-11-30
+- The lean carries inside the card (fresh style): the footer's mode dots are
+  slanted ticks (the current mode's tick wide, in the mode colour), and the
+  "Most used" / "All apps" captions move from the row's right to a header
+  strip above their section, led by a small slanted accent and followed by a
+  rule that fades out (it replaces the divider line). Classic keeps the dots
+  and right-hand captions.
+- Tried and dropped: a slanted tile behind every icon (too many small shapes)
+  and roomier rows (60 px; with the headers it cost two visible rows).
+
 ## 2.20.0 — 2026-11-30
 - **Motion tokens:** the launcher's UI animations take their timing from one
   table (`root.mo`) instead of numbers of their own: spatial (moving, popping

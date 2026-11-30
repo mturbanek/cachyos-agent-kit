@@ -3151,7 +3151,7 @@ ShellRoot {
                                     width: list.width - 2 * list.pad
                                     // Stretchy: the leading edge races to the new row and the trailing
                                     // edge follows, so it stretches toward the move and snaps back.
-                                    readonly property real tTop: list.currentItem ? list.currentItem.y : 0
+                                    readonly property real tTop: list.currentItem ? list.currentItem.y + (list.currentItem.headH || 0) : 0
                                     readonly property real tBot: list.currentItem ? list.currentItem.y + list.currentItem.height : 56
                                     property real eTop: 0
                                     property real eBot: 56
@@ -3267,7 +3267,10 @@ ShellRoot {
                                                                    && !row.modelData.claudeAsk && root.mode !== "claude"
                                     readonly property string action: root.enterLabel(row.modelData)
                                     readonly property bool chip: row.current && !!row.action
-                                    height: hero ? 86 : compact ? 42 : 56
+                                    // fresh: a header strip above a section's first row for its caption
+                                    // (classic shows the caption at the row's right, under a divider)
+                                    readonly property real headH: root.fresh && !!row.modelData.caption ? 24 : 0
+                                    height: hero ? 86 : (compact ? 42 : 56) + headH
 
                                     // rows cascade in: a quick fade and slide, a little later each
                                     opacity: root.motion ? 0 : 1
@@ -3304,7 +3307,8 @@ ShellRoot {
                                     // chip that slides in from the right with the highlight.
                                     Item {
                                         id: actChip
-                                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter
+                                                  verticalCenterOffset: row.headH / 2 }
                                         width: actRow.implicitWidth + 20
                                         height: 24
                                         visible: !!row.action && opacity > 0
@@ -3358,7 +3362,7 @@ ShellRoot {
                                     }
                                     // divider between the pinned most-used apps and A–Z
                                     Rectangle {
-                                        visible: !!row.modelData.divider
+                                        visible: !!row.modelData.divider && !root.fresh
                                         x: 16; width: parent.width - 32; height: 1
                                         color: root.fresh ? "transparent" : root.tint(root.cFg, 0.16)
                                         // fresh: fades out at both ends
@@ -3373,7 +3377,7 @@ ShellRoot {
                                     }
                                     // "Most used" / "All apps", small and muted at the right of a section's first row
                                     Text {
-                                        visible: !!row.modelData.caption
+                                        visible: !!row.modelData.caption && !root.fresh
                                         opacity: row.chip ? 0 : 1      // the chip takes its place on the selected row
                                         Behavior on opacity { enabled: root.motion; NumberAnimation { duration: root.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.effectFast.c } }
                                         anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
@@ -3386,10 +3390,49 @@ ShellRoot {
                                         font.letterSpacing: 1.2
                                     }
                                     Item {
+                                        visible: row.headH > 0
+                                        x: 18; y: 4
+                                        width: parent.width - 36; height: row.headH - 6
+                                        // a small slanted accent, the caption, then a rule fading out
+                                        Shape {
+                                            id: headMark
+                                            width: 10; height: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            preferredRendererType: Shape.CurveRenderer
+                                            ShapePath {
+                                                fillColor: root.tint(root.cTint, 0.8)
+                                                strokeColor: "transparent"
+                                                PathSvg { path: root.paraPath(3, 0, 5, 10, 0.3, 1) }
+                                            }
+                                        }
+                                        Text {
+                                            id: headText
+                                            anchors { left: headMark.right; leftMargin: 6; verticalCenter: parent.verticalCenter }
+                                            text: (row.modelData.caption || "").toUpperCase()
+                                            color: root.cMuted
+                                            font.family: root.uiFont
+                                            font.pixelSize: 10
+                                            font.weight: Font.DemiBold
+                                            font.letterSpacing: 1.4
+                                        }
+                                        Rectangle {
+                                            anchors { left: headText.right; leftMargin: 10; right: parent.right
+                                                      verticalCenter: parent.verticalCenter }
+                                            height: 1
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0; color: root.tint(root.cFg, 0.30) }
+                                                GradientStop { position: 0.55; color: root.tint(root.cFg, 0.10) }
+                                                GradientStop { position: 1; color: "transparent" }
+                                            }
+                                        }
+                                    }
+                                    Item {
                                         id: iconBox
                                         x: row.modelData.child ? 48 : row.compact ? 20 : 16
                                         width: row.compact ? 26 : 34; height: width
                                         anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: row.headH / 2
                                         // the selected icon pops up a little and wiggles; it leaps when launched
                                         scale: row.current ? (root.launched ? 1.45 : 1.14) : 1
                                         Behavior on scale {
@@ -3426,8 +3469,8 @@ ShellRoot {
                                     Column {
                                         anchors { left: iconBox.right; leftMargin: row.compact ? 18 : 14
                                                   right: parent.right
-                                                  rightMargin: row.chip ? actChip.width + 26 : row.modelData.caption ? 110 : 16
-                                                  verticalCenter: parent.verticalCenter }
+                                                  rightMargin: row.chip ? actChip.width + 26 : row.modelData.caption && !root.fresh ? 110 : 16
+                                                  verticalCenter: parent.verticalCenter; verticalCenterOffset: row.headH / 2 }
                                         spacing: 1
                                         Text {
                                             width: parent.width
@@ -3683,9 +3726,16 @@ ShellRoot {
                                 required property int index
                                 readonly property bool on: index === root.modeIndex
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: on ? 16 : 6
-                                height: 6
-                                radius: 3
+                                readonly property bool tick: root.fresh     // fresh: slanted ticks, not dots
+                                width: tick ? (on ? 18 : 5) : (on ? 16 : 6)
+                                height: tick ? 10 : 6
+                                radius: tick ? 1.5 : 3
+                                // ticks: sheared to lean like "/", about the dot's centre line
+                                transform: Matrix4x4 {
+                                    matrix: dot.tick ? Qt.matrix4x4(1, -0.32, 0, 0.32 * dot.height / 2,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
+                                                     : Qt.matrix4x4()
+                                }
+                                antialiasing: true
                                 color: on ? root.cTint : root.tint(root.cFg, dotArea.containsMouse ? 0.5 : 0.22)
                                 Behavior on width {
                                     enabled: root.motion
