@@ -297,6 +297,13 @@ ShellRoot {
         function type(text: string): void { root.setQuery(text); }
         // style comparison: "fresh" or "classic"
         function style(name: string): string { root.fresh = name === "fresh"; return root.fresh ? "fresh" : "classic"; }
+        // debugging/tests: show (or end) the waiting-for-Claude state without asking anything
+        function thinkDemo(on: bool): void {
+            if (askProc.running) return;      // a real question is in flight
+            root.answer = ""; root.answerErr = "";
+            root.answerFor = on ? (root.arg || "demo") : "";
+            root.answering = on;
+        }
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text, prefix: root.prefix,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
@@ -2977,14 +2984,106 @@ ShellRoot {
                                 transform: Translate { x: box.leanAt(col.y + answerPanel.y + answerPanel.height / 2) }
                                 visible: root.answerShown
                                 clip: true
-                                height: !visible ? 0 : skeleton.visible ? 78
+                                height: !visible ? 0 : thinker.visible ? 58 : skeleton.visible ? 78
                                       : errLine.visible ? 46 : Math.min(answerCol.height, 340) + 24
                                 Behavior on height { enabled: root.motion; NumberAnimation { duration: root.mo.smoothDefault.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.smoothDefault.c } }
 
-                                // waiting for the first words: shimmering placeholder lines
+                                // waiting for the first words (fresh): the card's own shape thinking.
+                                // A small parallelogram swings its lean from one side to the other
+                                // on a spring, its corners rounding as it passes upright, breathing
+                                // in the mode's colour; beside it "Thinking" and three slanted
+                                // ticks that light in turn.
+                                Item {
+                                    id: thinker
+                                    visible: root.fresh && root.answering && !root.answer
+                                    x: 22
+                                    width: parent.width - 44; height: parent.height
+                                    property real k: 0.32         // the shape's lean, swinging -0.32 .. 0.32
+                                    property real breath: 1
+                                    SequentialAnimation on k {
+                                        running: thinker.visible && root.motion
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) thinker.k = 0.32
+                                        NumberAnimation { to: -0.32; duration: root.mo.spatialSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialSlow.c }
+                                        PauseAnimation { duration: 140 }
+                                        NumberAnimation { to: 0.32; duration: root.mo.spatialSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialSlow.c }
+                                        PauseAnimation { duration: 140 }
+                                    }
+                                    SequentialAnimation on breath {
+                                        running: thinker.visible && root.motion
+                                        loops: Animation.Infinite
+                                        onRunningChanged: if (!running) thinker.breath = 1
+                                        NumberAnimation { to: 1.08; duration: 560; easing.type: Easing.InOutSine }
+                                        NumberAnimation { to: 0.9; duration: 560; easing.type: Easing.InOutSine }
+                                    }
+                                    Shape {
+                                        id: thinkShape
+                                        readonly property real h: 24
+                                        readonly property real w: 18
+                                        // rounder as it passes upright, sharper at full lean
+                                        readonly property real r: 3 + 5 * (1 - Math.min(1, Math.abs(thinker.k) / 0.32))
+                                        width: 40; height: 40
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        scale: thinker.breath
+                                        preferredRendererType: Shape.CurveRenderer
+                                        ShapePath {   // soft glow
+                                            fillColor: "transparent"
+                                            strokeWidth: 4
+                                            strokeColor: root.tint(root.cTint, 0.18)
+                                            PathSvg { path: root.paraPath(20 - thinkShape.w / 2 + thinker.k * thinkShape.h / 2 - 2, 6,
+                                                                          thinkShape.w + 4, thinkShape.h + 4, thinker.k, thinkShape.r + 2) }
+                                        }
+                                        ShapePath {
+                                            strokeWidth: 1
+                                            strokeColor: Qt.lighter(root.cTint, 1.3)
+                                            fillGradient: LinearGradient {
+                                                x1: 0; y1: 8; x2: 0; y2: 32
+                                                GradientStop { position: 0; color: Qt.lighter(root.cTint, 1.25) }
+                                                GradientStop { position: 1; color: root.tint(root.cTint, 0.55) }
+                                            }
+                                            PathSvg { path: root.paraPath(20 - thinkShape.w / 2 + thinker.k * thinkShape.h / 2, 8,
+                                                                          thinkShape.w, thinkShape.h, thinker.k, thinkShape.r) }
+                                        }
+                                    }
+                                    Text {
+                                        id: thinkText
+                                        anchors { left: thinkShape.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                                        text: "Thinking"
+                                        color: root.cMuted
+                                        font.family: root.uiFont
+                                        font.pixelSize: 15
+                                    }
+                                    Row {
+                                        anchors { left: thinkText.right; leftMargin: 8; verticalCenter: parent.verticalCenter
+                                                  verticalCenterOffset: 3 }
+                                        spacing: 4
+                                        Repeater {
+                                            model: 3
+                                            Rectangle {
+                                                id: thinkTick
+                                                required property int index
+                                                width: 4; height: 8; radius: 1
+                                                antialiasing: true
+                                                color: root.cTint
+                                                opacity: 0.25
+                                                transform: Matrix4x4 { matrix: Qt.matrix4x4(1, -0.32, 0, 0.32 * 4, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1) }
+                                                SequentialAnimation on opacity {
+                                                    running: thinker.visible && root.motion
+                                                    loops: Animation.Infinite
+                                                    onRunningChanged: if (!running) thinkTick.opacity = 0.25
+                                                    PauseAnimation { duration: thinkTick.index * 160 }
+                                                    NumberAnimation { to: 1; duration: 220; easing.type: Easing.OutQuad }
+                                                    NumberAnimation { to: 0.25; duration: 420; easing.type: Easing.InQuad }
+                                                    PauseAnimation { duration: (2 - thinkTick.index) * 160 + 200 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // waiting for the first words (classic): shimmering placeholder lines
                                 Column {
                                     id: skeleton
-                                    visible: root.answering && !root.answer
+                                    visible: !root.fresh && root.answering && !root.answer
                                     x: 18; y: 16
                                     spacing: 11
                                     Repeater {

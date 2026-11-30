@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.22.0 — 2026-11-30
+- **Thinking indicator** (fresh style): while a quick answer is on its way,
+  the answer panel shows the card's own shape thinking instead of shimmering
+  placeholder lines. A small parallelogram in the mode colour swings its lean
+  from one side to the other on the slow spatial spring, rounding its corners
+  as it passes upright and breathing a little, beside "Thinking" and three
+  slanted ticks that light in turn. The robot, the breathing mode tick and the
+  footer text are unchanged; classic keeps the shimmer.
+- IPC `thinkDemo true|false` shows or ends the waiting state without asking
+  Claude (for testing and screenshots; ignored while a real question runs).
+
 ## 2.21.0 — 2026-11-30
 - The lean carries inside the card (fresh style): the footer's mode dots are
   slanted ticks (the current mode's tick wide, in the mode colour), and the
