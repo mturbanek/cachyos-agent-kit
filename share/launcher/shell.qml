@@ -64,7 +64,7 @@ ShellRoot {
     property color cMuted: Qt.rgba(0.63, 0.66, 0.69, 0.7)   // ForegroundInactive at 70%
     property color cRec: "#DA4453"              // ForegroundNegative: listening red
     // Translucent: KWin blurs what's behind the card (BackgroundEffect below).
-    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.88)
+    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.88)   // 0.80 tried 2026-11-30: text less crisp
     function iniValue(text, section, key) {
         const start = text.indexOf("[" + section + "]\n");
         if (start < 0) return "";
@@ -133,10 +133,20 @@ ShellRoot {
     Behavior on cTint { ColorAnimation { duration: 220; easing.type: Easing.OutCubic } }
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
 
+    // ---- style: "fresh" (default since 2.19.0) or "classic" (the look before) --
+    // Fresh: lit glass edge, mode-tinted wash, soft drop shadow, calmer footer.
+    // Grain was tried and dropped (it made text harder to read), as was a more
+    // see-through card (0.80: text less crisp); both styles use cBase at 0.88.
+    // AGENT_LAUNCHER_STYLE=classic starts with the old look; IPC `style fresh|classic` flips it.
+    property bool fresh: Quickshell.env("AGENT_LAUNCHER_STYLE") !== "classic"
+
     // UI font: the first of these that is installed (Inter: pacman -S inter-font).
+    // Fresh prefers Adwaita Sans (Inter-derived, ships with GNOME/libadwaita) next.
     readonly property string uiFont: {
         const have = Qt.fontFamilies();
-        for (const f of ["Inter Variable", "Inter", "Geist", "Fira Sans"])
+        const order = fresh ? ["Inter Variable", "Inter", "Adwaita Sans", "Geist", "Fira Sans"]
+                            : ["Inter Variable", "Inter", "Geist", "Fira Sans"];
+        for (const f of order)
             if (have.indexOf(f) >= 0) return f;
         return "";
     }
@@ -243,10 +253,12 @@ ShellRoot {
         }
         // debugging/tests: set the query the way typing does
         function type(text: string): void { root.setQuery(text); }
+        // style comparison: "fresh" or "classic"
+        function style(name: string): string { root.fresh = name === "fresh"; return root.fresh ? "fresh" : "classic"; }
         function state(): string {
             return JSON.stringify({ shown: root.shown, query: root.query, input: input.text, prefix: root.prefix,
                                     calc: root.calcOut, results: root.results.map(r => r.title),
-                                    mode: root.mode, sel: root.sel, version: root.kitVersion,
+                                    mode: root.mode, sel: root.sel, version: root.kitVersion, font: root.uiFont, style: root.fresh ? "fresh" : "classic",
                                     peek: root.peek ? { kind: root.peek.kind, key: root.peek.key, thumb: root.peek.thumb || "",
                                                         unreadable: !!root.peek.unreadable } : null,
                                     peekVisible: root.peekVisible, peekSrc: peekImg.src, peekInfo: root.peekInfo(root.peek),
@@ -1914,19 +1926,44 @@ ShellRoot {
                 }
             ]
 
-            // soft shadow + glow in the mode's color
+            // fresh: a soft drop shadow, the card lifted off the desktop. The
+            // layer reaches `pad` past the card on every side: the lean puts the
+            // lower-left corner outside the card's box, and a layer the size of
+            // the box cut the shadow off there in a straight line, which the blur
+            // then smeared into a faint rectangle.
+            Shape {
+                id: dropShadow
+                readonly property real pad: Math.ceil(root.slantMax * 800)
+                visible: root.fresh
+                x: box.x - pad; y: box.y - pad
+                width: box.width + 2 * pad; height: box.height + 2 * pad
+                preferredRendererType: Shape.CurveRenderer
+                transform: Translate { y: 20 }
+                layer.enabled: visible
+                layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 48; autoPaddingEnabled: true }
+                ShapePath {
+                    fillColor: Qt.rgba(0, 0, 0, 0.62)
+                    strokeColor: "transparent"
+                    PathSvg { path: root.paraInset(dropShadow.pad + root.slant * root.slantRef, dropShadow.pad,
+                                                   box.width, box.height, root.slant, box.radius, 12) }
+                }
+            }
+            // soft shadow + glow in the mode's color (fresh: wider and fainter)
             Repeater {
-                model: 4
+                model: root.fresh ? 7 : 4
                 Shape {
                     required property int index
                     anchors.fill: box
                     preferredRendererType: Shape.CurveRenderer
                     ShapePath {
                         fillColor: "transparent"
-                        strokeWidth: 3
-                        strokeColor: root.tint(root.cTint, (ring.active ? 0.16 : 0.10) + root.micLevel * 0.22
-                                                           - index * (ring.active ? 0.035 : 0.022))
-                        PathSvg { path: box.outline(-((index + 1) * 3 - 1.5)) }
+                        strokeWidth: root.fresh ? 4 : 3
+                        strokeColor: root.fresh
+                            ? root.tint(root.cTint, (ring.active ? 0.13 : 0.085) + root.micLevel * 0.22
+                                                    - index * (ring.active ? 0.017 : 0.0115))
+                            : root.tint(root.cTint, (ring.active ? 0.16 : 0.10) + root.micLevel * 0.22
+                                                    - index * (ring.active ? 0.035 : 0.022))
+                        PathSvg { path: box.outline(root.fresh ? -((index + 1) * 4 - 2) : -((index + 1) * 3 - 1.5)) }
                     }
                 }
             }
@@ -2034,10 +2071,43 @@ ShellRoot {
                         preferredRendererType: Shape.CurveRenderer
                         ShapePath {
                             fillColor: root.cBase
-                            strokeWidth: 1
-                            strokeColor: root.tint(root.cTint, 0.14)
+                            strokeWidth: root.fresh ? 0 : 1
+                            strokeColor: root.fresh ? "transparent" : root.tint(root.cTint, 0.14)
                             PathSvg { path: root.paraPath(peekPane.ox - 2, 0.5, peekPane.pw + 1.5, peekPane.ph - 1,
                                                           peekPane.k, peekPane.radius, 0) }
+                        }
+                    }
+                    // fresh: the same glass as the card (wash, lit edge), a shade dimmer
+                    // as it sits behind; the layer's mask clips it all to the drawer
+                    Shape {
+                        id: drawerGlass
+                        visible: root.fresh
+                        anchors.fill: parent
+                        preferredRendererType: Shape.CurveRenderer
+                        // the drawer's outline moved in by dd
+                        function at(dd) {
+                            return root.paraPath(peekPane.ox - 2 + dd, dd, peekPane.pw + 2 - 2 * dd, peekPane.ph - 2 * dd,
+                                                 peekPane.k, peekPane.radius - dd, 0);
+                        }
+                        ShapePath {
+                            strokeColor: "transparent"
+                            fillGradient: LinearGradient {
+                                x1: 0; y1: 0; x2: 0; y2: Math.min(peekPane.ph, 160)
+                                GradientStop { position: 0; color: root.tint(root.cTint, 0.14) }
+                                GradientStop { position: 1; color: "transparent" }
+                            }
+                            PathSvg { path: drawerGlass.at(1) }
+                        }
+                        ShapePath {
+                            strokeColor: "transparent"
+                            fillRule: ShapePath.OddEvenFill
+                            fillGradient: LinearGradient {
+                                x1: 0; y1: 0; x2: 0; y2: peekPane.ph
+                                GradientStop { position: 0; color: Qt.tint(root.tint(root.cFg, 0.42), root.tint(root.cTint, 0.35)) }
+                                GradientStop { position: Math.min(0.5, 90 / Math.max(1, peekPane.ph)); color: root.tint(root.cTint, 0.18) }
+                                GradientStop { position: 1; color: root.tint(root.cTint, 0.08) }
+                            }
+                            PathSvg { path: drawerGlass.at(0) + " " + drawerGlass.at(1) }
                         }
                     }
                     // click: the same as Enter on the row
@@ -2299,7 +2369,7 @@ ShellRoot {
                 id: box
                 width: parent.width
                 height: col.height + 20
-                radius: 20
+                radius: root.fresh ? 24 : 20
                 color: "transparent"
                 // horizontal shift that keeps something centred at card height y on the lean
                 function leanAt(y) { return -root.slant * (y - root.slantRef); }
@@ -2312,13 +2382,65 @@ ShellRoot {
                     preferredRendererType: Shape.CurveRenderer
                     ShapePath {
                         fillColor: root.cBase
-                        strokeWidth: 1
-                        strokeColor: root.tint(root.cTint, 0.12)
+                        strokeWidth: root.fresh ? 0 : 1
+                        strokeColor: root.fresh ? "transparent" : root.tint(root.cTint, 0.12)
                         PathSvg { path: box.outline(0.5) }
                     }
                 }
-                // glass sheen: a faint light along the top edge
+                // fresh: the glass picks up light and colour
+                Shape {
+                    visible: root.fresh
+                    anchors.fill: parent
+                    preferredRendererType: Shape.CurveRenderer
+                    // a wash of the mode's colour down from the search row
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillGradient: LinearGradient {
+                            x1: 0; y1: 0; x2: 0; y2: Math.min(box.height, 190)
+                            GradientStop { position: 0; color: root.tint(root.cTint, 0.20) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                        PathSvg { path: box.outline(1) }
+                    }
+                    // a glow welling up from the top-left corner
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillGradient: RadialGradient {
+                            centerX: root.slant * root.slantRef + 30; centerY: 0
+                            focalX: centerX; focalY: centerY
+                            centerRadius: Math.max(260, box.width * 0.55)
+                            GradientStop { position: 0; color: root.tint(root.cTint, 0.24) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                        PathSvg { path: box.outline(1) }
+                    }
+                    // the edge: a 1 px ring lit from above, bright on top, nearly gone at the bottom
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillRule: ShapePath.OddEvenFill
+                        fillGradient: LinearGradient {
+                            x1: 0; y1: 0; x2: 0; y2: box.height
+                            GradientStop { position: 0; color: Qt.tint(root.tint(root.cFg, 0.55), root.tint(root.cTint, 0.35)) }
+                            GradientStop { position: Math.min(0.5, 110 / Math.max(1, box.height)); color: root.tint(root.cTint, 0.22) }
+                            GradientStop { position: 1; color: root.tint(root.cTint, 0.10) }
+                        }
+                        PathSvg { path: box.outline(0) + " " + box.outline(1) }
+                    }
+                    // and a second, softer ring just inside it along the top
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillRule: ShapePath.OddEvenFill
+                        fillGradient: LinearGradient {
+                            x1: 0; y1: 0; x2: 0; y2: 44
+                            GradientStop { position: 0; color: root.tint(root.cFg, 0.13) }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                        PathSvg { path: box.outline(1) + " " + box.outline(2) }
+                    }
+                }
+                // glass sheen: a faint light along the top edge (fresh: the lit ring does this)
                 Rectangle {
+                    visible: !root.fresh
                     x: 24 + root.slant * root.slantRef; width: parent.width - 48; y: 1; height: 1
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
@@ -2633,7 +2755,8 @@ ShellRoot {
                                     }
                                     font.family: root.uiFont
                                     font.pixelSize: 24
-                                    font.letterSpacing: -0.2
+                                    font.weight: root.fresh ? Font.Light : Font.Normal
+                                    font.letterSpacing: root.fresh ? -0.4 : -0.2
                                     font.features: { "tnum": 1 }
                                     focus: true
                                     clip: true
@@ -3010,25 +3133,54 @@ ShellRoot {
                                                           easing.overshoot: 1.2 }
                                     }
                                     // a little parallelogram of its own, on the card's lean
+                                    // fresh: inset a little, a faint glow round it, lit along its top
+                                    readonly property real inset: root.fresh ? 4 : 0
+                                    function pill(dd) {
+                                        const i = hl.inset + dd;
+                                        return root.paraPath(root.slant * hl.height / 2 + i, i,
+                                                             hl.width - root.slant * hl.height - 2 * i, hl.height - 2 * i,
+                                                             root.slant, (root.fresh ? 14 : 12) - dd);
+                                    }
+                                    Repeater {
+                                        model: root.fresh ? 3 : 0
+                                        Shape {
+                                            required property int index
+                                            anchors.fill: parent
+                                            preferredRendererType: Shape.CurveRenderer
+                                            ShapePath {
+                                                fillColor: "transparent"
+                                                strokeWidth: 3
+                                                strokeColor: root.tint(root.cTint, 0.11 - index * 0.03)
+                                                PathSvg { path: hl.pill(-(index * 3 + 1.5)) }
+                                            }
+                                        }
+                                    }
                                     Shape {
                                         anchors.fill: parent
                                         preferredRendererType: Shape.CurveRenderer
                                         ShapePath {
                                             strokeWidth: 1
-                                            strokeColor: root.tint(root.cTint, 0.18)
+                                            strokeColor: root.tint(root.cTint, root.fresh ? 0.45 : 0.18)
                                             fillGradient: LinearGradient {
                                                 x1: 0; y1: 0; x2: hl.width; y2: 0
-                                                GradientStop { position: 0; color: root.tint(root.cTint, 0.26) }
-                                                GradientStop { position: 1; color: root.tint(root.cTint, 0.07) }
+                                                GradientStop { position: 0; color: root.tint(root.cTint, root.fresh ? 0.36 : 0.26) }
+                                                GradientStop { position: 1; color: root.tint(root.cTint, root.fresh ? 0.12 : 0.07) }
                                             }
-                                            PathSvg {
-                                                path: root.paraPath(root.slant * hl.height / 2 + 0.5, 0.5,
-                                                                    hl.width - root.slant * hl.height - 1, hl.height - 1,
-                                                                    root.slant, 12)
+                                            PathSvg { path: hl.pill(0.5) }
+                                        }
+                                        ShapePath {
+                                            strokeColor: "transparent"
+                                            fillRule: ShapePath.OddEvenFill
+                                            fillGradient: LinearGradient {
+                                                x1: 0; y1: 0; x2: 0; y2: hl.height
+                                                GradientStop { position: 0; color: root.fresh ? root.tint(root.cFg, 0.30) : "transparent" }
+                                                GradientStop { position: 0.5; color: "transparent" }
                                             }
+                                            PathSvg { path: root.fresh ? hl.pill(1) + " " + hl.pill(2) : "" }
                                         }
                                     }
                                     Rectangle {
+                                        visible: !root.fresh
                                         width: 3; height: 24; radius: 2
                                         x: 5; anchors.verticalCenter: parent.verticalCenter
                                         rotation: Math.atan(root.slant) * 180 / Math.PI
@@ -3160,7 +3312,16 @@ ShellRoot {
                                     Rectangle {
                                         visible: !!row.modelData.divider
                                         x: 16; width: parent.width - 32; height: 1
-                                        color: root.tint(root.cFg, 0.16)
+                                        color: root.fresh ? "transparent" : root.tint(root.cFg, 0.16)
+                                        // fresh: fades out at both ends
+                                        gradient: root.fresh ? fadeLine : null
+                                        Gradient {
+                                            id: fadeLine
+                                            orientation: Gradient.Horizontal
+                                            GradientStop { position: 0; color: "transparent" }
+                                            GradientStop { position: 0.5; color: root.tint(root.cFg, 0.16) }
+                                            GradientStop { position: 1; color: "transparent" }
+                                        }
                                     }
                                     // "Most used" / "All apps", small and muted at the right of a section's first row
                                     Text {
@@ -3228,7 +3389,7 @@ ShellRoot {
                                             color: row.hero ? Qt.lighter(root.cTint, 1.25) : root.cFg
                                             font.family: root.uiFont
                                             font.pixelSize: row.hero ? 36 : row.compact ? 15 : 17
-                                            font.weight: row.current || row.hero ? Font.DemiBold : Font.Normal
+                                            font.weight: row.current || row.hero ? Font.DemiBold : root.fresh ? Font.Medium : Font.Normal
                                             font.letterSpacing: row.hero ? -0.6 : 0
                                             transformOrigin: Item.Left
                                             // a new answer pops
@@ -3249,8 +3410,9 @@ ShellRoot {
                                             visible: !!row.modelData.sub
                                             text: row.modelData.sub || ""
                                             color: root.cMuted
+                                            opacity: root.fresh ? 0.85 : 1
                                             font.family: root.uiFont
-                                            font.pixelSize: 13
+                                            font.pixelSize: root.fresh ? 12 : 13
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -3263,7 +3425,18 @@ ShellRoot {
                                 width: parent.width
                                 height: 34
                                 transform: Translate { x: box.leanAt(col.y + footer.y + footer.height / 2) }
-                                Rectangle { width: parent.width; height: 1; color: root.tint(root.cFg, 0.07) }
+                                Rectangle {
+                                    width: parent.width; height: 1
+                                    color: root.fresh ? "transparent" : root.tint(root.cFg, 0.07)
+                                    gradient: root.fresh ? footLine : null
+                                    Gradient {
+                                        id: footLine
+                                        orientation: Gradient.Horizontal
+                                        GradientStop { position: 0; color: "transparent" }
+                                        GradientStop { position: 0.5; color: root.tint(root.cFg, 0.08) }
+                                        GradientStop { position: 1; color: "transparent" }
+                                    }
+                                }
                                 Row {
                                     x: 8 + modeDots.width + 12   // after the mode dots (on the stage)
                                     anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 3
@@ -3271,6 +3444,8 @@ ShellRoot {
                                     Text {
                                         text: root.footerLeft
                                         color: root.cMuted
+                                        // fresh: the version line recedes; counts and states stay as they are
+                                        opacity: root.fresh && root.footerLeft.startsWith("agent-kit") ? 0.45 : 1
                                         font.family: root.uiFont
                                         font.pixelSize: 13
                                     }
@@ -3306,7 +3481,7 @@ ShellRoot {
                                                 anchors.centerIn: parent
                                                 implicitSize: 16
                                                 source: Quickshell.iconPath(pbtn.modelData.icon, "system-shutdown")
-                                                opacity: pbtn.armed || pArea.containsMouse ? 1 : 0.6
+                                                opacity: pbtn.armed || pArea.containsMouse ? 1 : root.fresh ? 0.38 : 0.6
                                             }
                                             // armed: a gentle pulse until the 3 s run out
                                             SequentialAnimation on scale {

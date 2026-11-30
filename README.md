@@ -102,6 +102,8 @@ With the box empty it shows your 3 most-used apps, then every other app A–Z; t
 
 It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens in a frame; while hidden it sits under every window and takes no input. If the service is down, `Meta+Space` starts it. Needs `quickshell`; `libqalculate` for math and `sqlite` for usage ranking are optional. Colors follow your Plasma color scheme and accent color, live.
 
+**Look:** a slanted glass card whose top edge catches the light, tinted by the mode you're in, on a soft shadow. Text is set in Inter when it's installed (`pacman -S inter-font`; Adwaita Sans, Geist or Fira Sans otherwise). `AGENT_LAUNCHER_STYLE=classic` in the service's environment brings back the pre-2.19 look; `qs -p ~/.local/share/agent-kit/launcher ipc call launcher style fresh|classic` flips it until the next restart.
+
 **Testing changes:** `tests/launcher-smoke` runs this checkout's launcher and `bin/` in a throwaway Quickshell instance (sounds off) and drives it over IPC: it opens and stays open, finds an app, calculates, walks a folder, previews an image, a text file, a folder and an unreadable folder, survives a failing `launcher-peek`, closes, and leaves no QML warnings in its log. Its window shows for about 15 s. Run it before installing a launcher change; it needs `jq`.
 
 ## Alt+Tab switcher (Slant)

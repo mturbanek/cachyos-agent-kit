@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.19.0 — 2026-11-30
+- **New launcher look** (the "fresh" style, now the default): a 1 px edge lit
+  from above, bright and tinted at the top and fading down the sides; a wash
+  of the mode's colour down from the search row plus a glow from the top-left
+  corner; a blurred drop shadow under the card; a softer, wider glow (toned
+  down a little after a first try); larger corner radius (24). The selection
+  pill sits inset, with a stronger edge, a lit top and a faint glow, and loses
+  the side stripe. Titles are Medium and subtitles a step smaller; the search
+  text is Light. Dividers fade out at both ends; the footer's version line and
+  the power icons stay dim until needed. The peek drawer gets the same glass.
+- Tried and dropped: a grain texture (made text harder to read) and a more
+  see-through card (0.80; text less crisp). The card stays at 0.88.
+- The drop shadow's layer reaches well past the card: sized to the card, it
+  cut the shadow off where the lean pushes the lower-left corner outside the
+  card's box, and the blur smeared that into a faint rectangle.
+- Font: Inter first, then (new) Adwaita Sans, Geist, Fira Sans.
+- `AGENT_LAUNCHER_STYLE=classic` keeps the old look; IPC `style fresh|classic`
+  flips it live. `ipc call launcher state` now reports `font` and `style`.
+
 ## 2.18.0 — 2026-11-26
 - **OLED screensaver** (opt-in, `agent-screensaver.service`, `share/screensaver/`):
   slow aurora curtains on black with a dim wandering 12-hour clock, colored by time of
