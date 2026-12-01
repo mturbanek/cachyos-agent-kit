@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.23.0 — 2026-11-30
+- **Slant matches the launcher's new look:** the selected tile's edge is lit
+  from above (white-tinted at the top, fading into the accent down the sides,
+  2.5 px) with a wide, soft accent glow, stronger than the launcher's since
+  here it marks the selection; the other tiles get a faint lit edge instead
+  of a flat rim. A blurred drop shadow on a padded layer replaces the dark
+  rings. The caption chip is the launcher's glass (accent wash, lit edge) with
+  a Medium title. Glass at 0.88 like the launcher; the lean straightening, the
+  fade-in and the chip's resize use the launcher's motion tokens (the falling
+  entrance and the shine stay hand-timed).
+- Fixed: with three windows or fewer the side tiles were drawn at about 30%
+  opacity (the end-of-row fade caught them though everything was in view).
+  Only a row longer than the view fades now; two or three windows get three
+  cells, the selection staying in the middle.
+- KWin caches a switcher's QML until it restarts: after updating, the new
+  Slant shows from the next login.
+
 ## 2.22.0 — 2026-11-30
 - **Thinking indicator** (fresh style): while a quick answer is on its way,
   the answer panel shows the card's own shape thinking instead of shimmering

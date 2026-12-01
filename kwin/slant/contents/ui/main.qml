@@ -4,7 +4,8 @@
  No panel: a row of floating glass tiles, one per window, each cut to the
  launcher's lean, with its thumbnail inside and a soft shadow under it. The
  selected window sits in the middle, full size, rimmed and glowing in the
- Plasma accent; its neighbours shrink and fade toward the ends, and the row
+ Plasma accent, its edge lit from above like the launcher's card (2.23.0);
+ its neighbours shrink and fade toward the ends, and the row
  slides as the selection moves, leaning into the motion. The title sits on a
  small slanted chip under the selected tile, so text never lands on a busy
  wallpaper. Opening, the tiles fall in from above the top of the screen,
@@ -30,9 +31,19 @@ KWin.TabBoxSwitcher {
     readonly property color cTint: Kirigami.Theme.focusColor
     readonly property color cFg: Kirigami.Theme.textColor
     readonly property color cMuted: Qt.rgba(0.63, 0.66, 0.69, 0.75)
-    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.90)
+    readonly property color cBase: Qt.rgba(0.07, 0.08, 0.10, 0.88)
     readonly property real slantRest: 0.1
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a); }
+    // motion tokens: the launcher's table (shell.qml `mo`), the ones used here;
+    // a duration (ms) and a cubic Bézier, always set together
+    readonly property var mo: {
+        const t = (ms, c) => ({ d: ms, c: c.concat([1, 1]) });
+        return {
+            spatialSlow:   t(420, [0.34, 1.60, 0.60, 1.00]),
+            smoothDefault: t(200, [0.05, 0.7, 0.1, 1.0]),
+            effectFast:    t(120, [0.31, 0.94, 0.34, 1.00])
+        };
+    }
     readonly property string uiFont: {
         const have = Qt.fontFamilies();
         for (const f of ["Inter Variable", "Inter", "Geist", "Fira Sans"])
@@ -90,10 +101,12 @@ KWin.TabBoxSwitcher {
                 readonly property int chipH: 40
                 readonly property int count: list.count
                 // three windows in full with the next ones fading in at the
-                // ends; just enough for the windows there are when fewer
+                // ends. Two or three windows get the same three cells (the
+                // selection stays in the middle, so with two one side is empty);
+                // one gets one.
+                readonly property bool fits: count <= 3
                 readonly property int listW: Math.min(tabBox.screenGeometry.width * 0.6,
-                                                      count <= 3 ? cellW * Math.max(1, count)
-                                                                 : cellW * 3.35)
+                                                      count <= 1 ? cellW : fits ? cellW * 3 : cellW * 3.35)
                 // room for the lean, shadows, glow and the tiles' entrance
                 readonly property int margin: 48
                 width: listW + thumbH * 0.3 + margin * 2
@@ -125,9 +138,11 @@ KWin.TabBoxSwitcher {
                 SequentialAnimation {
                     id: enter
                     ParallelAnimation {
-                        NumberAnimation { target: row; property: "opacity"; from: 0; to: 1; duration: 80 }
+                        NumberAnimation { target: row; property: "opacity"; from: 0; to: 1
+                                          duration: tabBox.mo.effectFast.d; easing.type: Easing.BezierSpline; easing.bezierCurve: tabBox.mo.effectFast.c }
                         PauseAnimation { duration: 480 }     // the selected tile has landed
-                        NumberAnimation { target: main; property: "slant"; from: 0.26; to: tabBox.slantRest; duration: 420; easing.type: Easing.OutBack; easing.overshoot: 1.8 }
+                        NumberAnimation { target: main; property: "slant"; from: 0.26; to: tabBox.slantRest
+                                          duration: tabBox.mo.spatialSlow.d; easing.type: Easing.BezierSpline; easing.bezierCurve: tabBox.mo.spatialSlow.c }
                     }
                     ScriptAction { script: { main.entering = false; main.lastX = list.contentX; } }
                     NumberAnimation { target: main; property: "shineT"; from: 0; to: 1; duration: 700; easing.type: Easing.InOutSine }
@@ -190,7 +205,9 @@ KWin.TabBoxSwitcher {
                             readonly property real reach: dist * main.cellW + main.cellW * scale / 2
                             readonly property real edgeFade: Math.max(0, Math.min(1,
                                     (list.width / 2 + main.gap - reach) / (main.cellW * 0.45)))
-                            opacity: edgeFade
+                            // only a row longer than the view fades at its ends: with
+                            // everything in view the neighbours were drawn at ~30%
+                            opacity: main.fits ? 1 : edgeFade
                             // staggered entrance: 0 waiting .. 1 in place, in order of
                             // distance from the selection
                             // (not bound to main.entering: a tile still waiting its turn
@@ -238,35 +255,38 @@ KWin.TabBoxSwitcher {
                                                             r === undefined ? 16 : r, dd);
                                 }
 
-                                // soft shadow: dark rings fading outward, a little low
-                                Repeater {
-                                    model: 5
-                                    Shape {
-                                        required property int index
-                                        anchors.fill: parent
-                                        anchors.topMargin: 4
-                                        anchors.bottomMargin: -4
-                                        preferredRendererType: Shape.CurveRenderer
-                                        ShapePath {
-                                            fillColor: "transparent"
-                                            strokeWidth: 3
-                                            strokeColor: Qt.rgba(0, 0, 0, 0.16 - index * 0.03)
-                                            PathSvg { path: tile.shape(-((index + 1) * 3 - 1.5)) }
+                                // soft drop shadow (as the launcher's card): blurred, a little
+                                // low, on a layer reaching `pad` past the tile on every side so
+                                // the blur isn't cut off in a straight line
+                                Shape {
+                                    id: tileShadow
+                                    readonly property real pad: 60
+                                    x: -pad; y: -pad + 14
+                                    width: tile.width + 2 * pad; height: tile.height + 2 * pad
+                                    preferredRendererType: Shape.CurveRenderer
+                                    layer.enabled: true
+                                    layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 40; autoPaddingEnabled: true }
+                                    ShapePath {
+                                        fillColor: Qt.rgba(0, 0, 0, 0.55)
+                                        strokeColor: "transparent"
+                                        PathSvg {
+                                            path: tabBox.paraInset(tileShadow.pad + tile.k * tile.height, tileShadow.pad,
+                                                                   tile.width - tile.k * tile.height, tile.height, tile.k, 16, 10)
                                         }
                                     }
                                 }
-                                // accent glow around the selected tile
+                                // accent glow around the selected tile: wide and soft
                                 Repeater {
-                                    model: cell.current ? 4 : 0
+                                    model: cell.current ? 7 : 0
                                     Shape {
                                         required property int index
                                         anchors.fill: parent
                                         preferredRendererType: Shape.CurveRenderer
                                         ShapePath {
                                             fillColor: "transparent"
-                                            strokeWidth: 3
-                                            strokeColor: tabBox.tint(tabBox.cTint, 0.32 - index * 0.075)
-                                            PathSvg { path: tile.shape(-((index + 1) * 3 - 1)) }
+                                            strokeWidth: 4
+                                            strokeColor: tabBox.tint(tabBox.cTint, 0.26 - index * 0.034)   // stronger than the launcher's: it marks the selection
+                                            PathSvg { path: tile.shape(-((index + 1) * 4 - 2)) }
                                         }
                                     }
                                 }
@@ -332,27 +352,26 @@ KWin.TabBoxSwitcher {
                                         PathSvg { path: tile.shape(4, 12) }
                                     }
                                 }
-                                // rim: faint on every tile, the accent on the selected one
+                                // the edge, lit from above as the launcher's card: bright and
+                                // tinted along the top, fading down the sides. The selected tile
+                                // gets a 2 px ring in the accent, the others a faint 1 px one.
                                 Shape {
                                     anchors.fill: parent
                                     preferredRendererType: Shape.CurveRenderer
                                     ShapePath {
-                                        fillColor: "transparent"
-                                        strokeWidth: cell.current ? 2 : 1
-                                        strokeColor: cell.current ? tabBox.tint(tabBox.cTint, 0.95)
-                                                                  : tabBox.tint(tabBox.cFg, 0.12)
-                                        PathSvg { path: tile.shape(0.5) }
-                                    }
-                                }
-                                // sheen along the top edge
-                                Rectangle {
-                                    x: tile.k * tile.height + 24; width: tile.width - tile.k * tile.height - 48
-                                    y: 1; height: 1
-                                    gradient: Gradient {
-                                        orientation: Gradient.Horizontal
-                                        GradientStop { position: 0; color: "transparent" }
-                                        GradientStop { position: 0.5; color: tabBox.tint(tabBox.cFg, 0.20) }
-                                        GradientStop { position: 1; color: "transparent" }
+                                        strokeColor: "transparent"
+                                        fillRule: ShapePath.OddEvenFill
+                                        fillGradient: LinearGradient {
+                                            x1: 0; y1: 0; x2: 0; y2: tile.height
+                                            GradientStop { position: 0; color: cell.current
+                                                ? Qt.tint(tabBox.tint(tabBox.cFg, 0.85), tabBox.tint(tabBox.cTint, 0.55))
+                                                : Qt.tint(tabBox.tint(tabBox.cFg, 0.34), tabBox.tint(tabBox.cTint, 0.15)) }
+                                            GradientStop { position: 0.4; color: cell.current ? tabBox.tint(tabBox.cTint, 0.95)
+                                                                                                : tabBox.tint(tabBox.cFg, 0.10) }
+                                            GradientStop { position: 1; color: cell.current ? tabBox.tint(tabBox.cTint, 0.80)
+                                                                                              : tabBox.tint(tabBox.cFg, 0.05) }
+                                        }
+                                        PathSvg { path: tile.shape(0) + " " + tile.shape(cell.current ? 2.5 : 1) }
                                     }
                                 }
                                 // app icon badge on the lower left
@@ -384,19 +403,43 @@ KWin.TabBoxSwitcher {
                         y: main.thumbH + main.chipGap
                         // arrives with the selected tile
                         opacity: list.currentItem ? Math.max(0, Math.min(1, (list.currentItem.arrive - 0.85) * 6.7)) : 1
-                        Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-
+                        Behavior on width {
+                            NumberAnimation { duration: tabBox.mo.smoothDefault.d; easing.type: Easing.BezierSpline
+                                              easing.bezierCurve: tabBox.mo.smoothDefault.c }
+                        }
+                        // the launcher's glass: base, a wash of the accent from the top,
+                        // and an edge lit from above
                         Shape {
                             anchors.fill: parent
                             preferredRendererType: Shape.CurveRenderer
+                            function at(dd) {
+                                return tabBox.paraInset(main.slant * chip.height, 0, chip.width - main.slant * chip.height,
+                                                        chip.height, main.slant, 10, dd);
+                            }
+                            id: chipGlass
                             ShapePath {
                                 fillColor: tabBox.cBase
-                                strokeWidth: 1
-                                strokeColor: tabBox.tint(tabBox.cTint, 0.35)
-                                PathSvg {
-                                    path: tabBox.paraInset(main.slant * chip.height, 0, chip.width - main.slant * chip.height,
-                                                           chip.height, main.slant, 10, 0.5)
+                                strokeColor: "transparent"
+                                PathSvg { path: chipGlass.at(0) }
+                            }
+                            ShapePath {
+                                strokeColor: "transparent"
+                                fillGradient: LinearGradient {
+                                    x1: 0; y1: 0; x2: 0; y2: chip.height
+                                    GradientStop { position: 0; color: tabBox.tint(tabBox.cTint, 0.22) }
+                                    GradientStop { position: 1; color: "transparent" }
                                 }
+                                PathSvg { path: chipGlass.at(1) }
+                            }
+                            ShapePath {
+                                strokeColor: "transparent"
+                                fillRule: ShapePath.OddEvenFill
+                                fillGradient: LinearGradient {
+                                    x1: 0; y1: 0; x2: 0; y2: chip.height
+                                    GradientStop { position: 0; color: Qt.tint(tabBox.tint(tabBox.cFg, 0.55), tabBox.tint(tabBox.cTint, 0.35)) }
+                                    GradientStop { position: 1; color: tabBox.tint(tabBox.cTint, 0.18) }
+                                }
+                                PathSvg { path: chipGlass.at(0) + " " + chipGlass.at(1) }
                             }
                         }
                         Row {
@@ -415,6 +458,7 @@ KWin.TabBoxSwitcher {
                                 color: tabBox.cFg
                                 font.family: tabBox.uiFont
                                 font.pixelSize: 16
+                                font.weight: Font.Medium
                                 elide: Text.ElideMiddle
                                 textFormat: Text.PlainText
                             }
