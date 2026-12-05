@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Weather for the launcher, from Open-Meteo (free, no key).
+
+    launcher-weather                   JSON for the weather row and the peek drawer
+        {"kind": "weather", "place": "Portland, OR", "unit": "F", "url": "...",
+         "now": {"temp": 38, "feels": 33, "desc": "Light rain", "glyph": "\\U000f0597", "wind": 9},
+         "today": {"hi": 45, "lo": 33, "pop": 80},
+         "days": [{"name": "Sun", "hi": 41, "lo": 30, "desc": "Cloudy", "glyph": "...", "pop": 10}, ...],
+         "t": 1793441720}
+      or {"kind": "none", "error": "..."} (no place set, or offline with no cache)
+    launcher-weather --brief           the same as plain text, plus the next 24 hours, for Claude
+    launcher-weather --set "CITY, ST"  look the place up and save it (and --unit F|C)
+
+The place lives in ~/.local/state/agent-kit/launcher-settings.json under
+"weather" ({"place", "lat", "lon", "tz", "country", "unit"}); only the
+coordinates are sent to Open-Meteo. Forecasts are cached for 10 minutes in
+~/.cache/agent-kit/weather.json; offline, the last one is shown with its age.
+"""
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "agent-kit")
+SETTINGS = os.path.join(STATE, "launcher-settings.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "agent-kit", "weather.json")
+FRESH = 600
+UA = {"User-Agent": "agent-kit-launcher"}
+
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
+    "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
+    "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York", "NC": "North Carolina",
+    "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania",
+    "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas",
+    "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington", "WV": "West Virginia",
+    "WI": "Wisconsin", "WY": "Wyoming", "DC": "District of Columbia",
+}
+
+# WMO weather codes -> (description, Material Design Icons glyph in the Nerd Font, night glyph)
+SUN, NIGHT, PART, PART_N = "\U000f0599", "\U000f0594", "\U000f0595", "\U000f0f31"
+CLOUD, FOG, DRIZZLE, RAIN, POUR = "\U000f0590", "\U000f0591", "\U000f0597", "\U000f0597", "\U000f0596"
+SNOW, SLEET, STORM, HAIL = "\U000f0598", "\U000f067f", "\U000f0593", "\U000f0592"
+CODES = {
+    0: ("Clear", SUN, NIGHT), 1: ("Mostly clear", SUN, NIGHT), 2: ("Partly cloudy", PART, PART_N),
+    3: ("Cloudy", CLOUD, CLOUD), 45: ("Fog", FOG, FOG), 48: ("Freezing fog", FOG, FOG),
+    51: ("Light drizzle", DRIZZLE, DRIZZLE), 53: ("Drizzle", DRIZZLE, DRIZZLE), 55: ("Heavy drizzle", RAIN, RAIN),
+    56: ("Freezing drizzle", SLEET, SLEET), 57: ("Freezing drizzle", SLEET, SLEET),
+    61: ("Light rain", RAIN, RAIN), 63: ("Rain", RAIN, RAIN), 65: ("Heavy rain", POUR, POUR),
+    66: ("Freezing rain", SLEET, SLEET), 67: ("Freezing rain", SLEET, SLEET),
+    71: ("Light snow", SNOW, SNOW), 73: ("Snow", SNOW, SNOW), 75: ("Heavy snow", SNOW, SNOW), 77: ("Snow grains", SNOW, SNOW),
+    80: ("Light showers", RAIN, RAIN), 81: ("Showers", RAIN, RAIN), 82: ("Heavy showers", POUR, POUR),
+    85: ("Snow showers", SNOW, SNOW), 86: ("Heavy snow showers", SNOW, SNOW),
+    95: ("Thunderstorms", STORM, STORM), 96: ("Thunderstorms, hail", HAIL, HAIL), 99: ("Thunderstorms, hail", HAIL, HAIL),
+}
+
+
+def code(c, day=True):
+    d, g, n = CODES.get(int(c or 0), ("Unknown", CLOUD, CLOUD))
+    return d, (g if day else n)
+
+
+def get(url, params):
+    with urllib.request.urlopen(urllib.request.Request(url + "?" + urllib.parse.urlencode(params), headers=UA),
+                                timeout=6) as r:
+        return json.load(r)
+
+
+def load_settings():
+    try:
+        with open(SETTINGS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(s):
+    os.makedirs(STATE, exist_ok=True)
+    tmp = SETTINGS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(tmp, SETTINGS)
+
+
+def set_place(text, unit):
+    name, _, region = (p.strip() for p in text.partition(","))
+    region_full = US_STATES.get(region.upper(), region) if region else ""
+    res = get("https://geocoding-api.open-meteo.com/v1/search",
+              {"name": name, "count": 20, "language": "en", "format": "json"}).get("results") or []
+    if region_full:
+        want = region_full.lower()
+        res = [r for r in res if want in (r.get("admin1", "") + " " + r.get("country", "")).lower()] or []
+    if not res:
+        sys.exit(f"launcher-weather: no place called {text!r}")
+    r = res[0]
+    label = name.title() + (", " + region.upper() if region and region.upper() in US_STATES else
+                            ", " + r.get("admin1", r.get("country", "")) if r.get("admin1") or r.get("country") else "")
+    s = load_settings()
+    w = {"place": label, "lat": r["latitude"], "lon": r["longitude"], "tz": r.get("timezone", "auto"),
+         "country": r.get("country_code", ""), "unit": unit or (s.get("weather") or {}).get("unit") or "C"}
+    s["weather"] = w
+    save_settings(s)
+    try:
+        os.remove(CACHE)
+    except OSError:
+        pass
+    print(f"weather: {label} ({w['lat']:.3f}, {w['lon']:.3f}), °{w['unit']}")
+
+
+def forecast(w):
+    try:
+        with open(CACHE) as f:
+            c = json.load(f)
+        if c.get("key") == [w["lat"], w["lon"], w["unit"]] and time.time() - c["t"] < FRESH:
+            return c
+    except (OSError, ValueError, KeyError):
+        c = None
+    try:
+        d = get("https://api.open-meteo.com/v1/forecast", {
+            "latitude": w["lat"], "longitude": w["lon"], "timezone": w.get("tz") or "auto",
+            "temperature_unit": "fahrenheit" if w["unit"] == "F" else "celsius",
+            "wind_speed_unit": "mph" if w["unit"] == "F" else "kmh",
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day,precipitation",
+            "hourly": "temperature_2m,precipitation_probability,weather_code",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+            "forecast_days": 7, "forecast_hours": 24,
+        })
+    except Exception as e:  # offline: the last forecast, marked stale
+        if c and c.get("key") == [w["lat"], w["lon"], w["unit"]]:
+            c["stale"] = True
+            return c
+        raise RuntimeError(f"can't reach Open-Meteo ({type(e).__name__})")
+    out = {"key": [w["lat"], w["lon"], w["unit"]], "t": int(time.time()), "data": d}
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    with open(CACHE + ".tmp", "w") as f:
+        json.dump(out, f)
+    os.replace(CACHE + ".tmp", CACHE)
+    return out
+
+
+def rest_of_today_pop(d):
+    """Chance of rain for what's left of today: the day's own maximum counts
+    this morning's showers, which says little at 6 pm."""
+    today = d["daily"]["time"][0]
+    left = [p or 0 for t, p in zip(d["hourly"]["time"], d["hourly"]["precipitation_probability"]) if t.startswith(today)]
+    return max(left) if left else (d["daily"]["precipitation_probability_max"][0] or 0)
+
+
+def summary(w, c):
+    d = c["data"]
+    cur, daily = d["current"], d["daily"]
+    desc, glyph = code(cur["weather_code"], cur.get("is_day", 1))
+    days = []
+    for i in range(1, len(daily["time"])):
+        dd, g = code(daily["weather_code"][i])
+        days.append({"name": time.strftime("%a", time.strptime(daily["time"][i], "%Y-%m-%d")),
+                     "date": daily["time"][i], "hi": round(daily["temperature_2m_max"][i]),
+                     "lo": round(daily["temperature_2m_min"][i]), "desc": dd, "glyph": g,
+                     "pop": daily["precipitation_probability_max"][i] or 0})
+    if w.get("country") == "US":
+        url = f"https://forecast.weather.gov/MapClick.php?lat={w['lat']:.4f}&lon={w['lon']:.4f}"
+    else:
+        url = f"https://www.yr.no/en/forecast/daily-table/{w['lat']:.4f},{w['lon']:.4f}"
+    return {"kind": "weather", "place": w["place"], "unit": w["unit"], "url": url, "t": c["t"],
+            "stale": bool(c.get("stale")),
+            "now": {"temp": round(cur["temperature_2m"]), "feels": round(cur["apparent_temperature"]),
+                    "desc": desc, "glyph": glyph, "wind": round(cur["wind_speed_10m"])},
+            "today": {"hi": round(daily["temperature_2m_max"][0]), "lo": round(daily["temperature_2m_min"][0]),
+                      "pop": rest_of_today_pop(d),
+                      "sunrise": daily["sunrise"][0][-5:], "sunset": daily["sunset"][0][-5:]},
+            "days": days[:5]}
+
+
+def brief(w, c, s):
+    d, u = c["data"], "°" + w["unit"]
+    wind = "mph" if w["unit"] == "F" else "km/h"
+    n, t = s["now"], s["today"]
+    lines = [f"The user lives in {w['place']} (they set this; don't call it assumed). Weather there from Open-Meteo, fetched {time.strftime('%a %H:%M', time.localtime(c['t']))}"
+             + (" (offline: may be out of date)" if s["stale"] else "") + ":",
+             f"Now: {n['temp']}{u}, feels like {n['feels']}{u}, {n['desc'].lower()}, wind {n['wind']} {wind}.",
+             f"Today: high {t['hi']}{u}, low {t['lo']}{u}, {t['pop']}% chance of precipitation for the rest of the day; "
+             f"sunrise {t['sunrise']}, sunset {t['sunset']}.",
+             "Next 24 hours (every 3 h): " + "; ".join(
+                 f"{h[-5:]} {round(tp)}{u} {code(wc)[0].lower()} {pp or 0}%"
+                 for h, tp, pp, wc in list(zip(d["hourly"]["time"], d["hourly"]["temperature_2m"],
+                                               d["hourly"]["precipitation_probability"], d["hourly"]["weather_code"]))[::3]) + ".",
+             "Coming days: " + "; ".join(f"{x['name']} {x['date']}: {x['desc'].lower()}, {x['hi']}/{x['lo']}{u}, "
+                                         f"{x['pop']}% precipitation" for x in s["days"]) + "."]
+    return "\n".join(lines)
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["--set"] and len(a) >= 2:
+        unit = a[a.index("--unit") + 1].upper() if "--unit" in a else None
+        return set_place(a[1], unit)
+    w = load_settings().get("weather") or {}
+    if not w.get("lat"):
+        out = {"kind": "none", "error": "no place set: launcher-weather --set \"City, ST\" --unit F"}
+        print(out["error"] if "--brief" in a else json.dumps(out))
+        return
+    w.setdefault("unit", "C")
+    try:
+        c = forecast(w)
+        s = summary(w, c)
+    except Exception as e:
+        if "--brief" in a:
+            print(f"(Weather unavailable: {e}.)")
+        else:
+            print(json.dumps({"kind": "none", "error": str(e)[:200]}))
+        return
+    print(brief(w, c, s) if "--brief" in a else json.dumps(s, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -541,6 +541,7 @@ ShellRoot {
         if (!it) return null;
         if (it.file) return { key: "f:" + it.file, file: it.file, args: [it.file] };
         if (it.sessionId) return { key: "s:" + it.sessionId, args: ["--session", it.sessionId] };
+        if (it.weather) return weather && weather.kind === "weather" ? { key: "w:" + weather.t, data: weather } : null;
         if (it.entry && (arg || sel > 0))
             return { key: "a:" + it.entry.id, args: ["--app", it.entry.id, (it.entry.command || [""])[0] || ""] };
         return null;
@@ -554,7 +555,9 @@ ShellRoot {
         const r = peekReq(peekItem);
         const p = r ? r.key : "";
         peekWant = p;
-        if (!p || (peek && peek.key === p) || peekProc.running) return;
+        if (!p || (peek && peek.key === p)) return;
+        if (r.data) { root.peek = Object.assign({ key: p, path: "" }, r.data); return; }   // already have it
+        if (peekProc.running) return;
         peekProc.key = p;
         peekProc.file = r.file || "";
         peekProc.command = [bin + "/launcher-peek"].concat(r.args);
@@ -599,6 +602,7 @@ ShellRoot {
     function peekInfo(d) {
         if (!d) return "";
         if (d.kind === "session") return tilde(d.cwd || "") + " · " + ago(d.t * 1000);
+        if (d.kind === "weather") return "Open-Meteo · " + (d.stale ? "offline, from " : "updated ") + ago(d.t * 1000) + " · \u21B5 full forecast";
         if (d.kind === "app") return inDrawer ? "\u21B5 open in " + (peekItem ? peekItem.title : "the app") + " · esc back"
                                               : d.files.length + (d.files.length === 1 ? " recent file" : " recent files") + " · Tab to pick";
         if (d.kind === "dir" && d.unreadable) return "Can't read · no permission";
@@ -1159,6 +1163,7 @@ ShellRoot {
         if (it.toggleSounds) return !sounds ? "" : soundOn ? "Mute" : "Unmute";
         if (it.copy) return "Copy";
         if (it.calc) return calcOut ? "Copy" : "";
+        if (it.weather) return weather && weather.url ? "Forecast" : "";
         if (it.dir && mode === "files") return "Into";
         if (it.entry || it.file || it.action) return "Open";
         if (it.window) return "Switch";
@@ -1534,15 +1539,67 @@ ShellRoot {
         // (substring / scattered-letter) matches; frecency can't lift them back.
         if (q && out.some(r => r.match >= 55)) out = out.filter(r => r.match >= 40);
         out.sort((a, b) => b.rank - a.rank || a.title.localeCompare(b.title));
-        // The window is sized for maxRows rows, calculator row included.
+        // The window is sized for maxRows rows, calculator and weather rows included.
         const calc = isArithmetic(arg);
-        out = out.slice(0, (calc ? maxRows - 1 : maxRows) - indexRows.length);
+        const wx = wantsWeather(q);
+        if (wx) out = out.filter(r => !r.window);     // "weather" shouldn't list a weather site's tab
+        out = out.slice(0, (calc ? maxRows - 1 : maxRows) - (wx ? 1 : 0) - indexRows.length);
         if (indexRows.length) {
             if (out.length) { indexRows[0].divider = true; indexRows[0].caption = "Files"; }
             out = out.concat(indexRows);
         }
         if (calc) out.unshift(calcItem());
+        if (wx) { out.unshift(weatherItem()); fetchWeather(); }
         results = withActions(out);
+    }
+
+    // ---- weather --------------------------------------------------------------
+    // Typing "weather" or "forecast" (from "wea" / "fore") puts the weather on
+    // top: now, today's high and low and the chance of rain, with the coming
+    // days in the peek drawer; Enter opens the full forecast. bin/launcher-weather
+    // fetches it from Open-Meteo for the place set with `launcher-weather --set`
+    // and caches it for 10 minutes. `? will it rain tomorrow` gets the same
+    // forecast handed to Claude (weatherWords), so it answers from real data.
+    property var weather: null
+    readonly property var weatherWords: /\b(weather|forecast|rain\w*|snow\w*|temperature|degrees|cold|warm|hot|freez\w*|umbrella|jacket|coat|wind\w*|sunny|cloudy|storm\w*|humid\w*|sunset|sunrise)\b/i
+    function wantsWeather(q) {
+        if (q.length < 3) return false;
+        return ["weather", "forecast"].some(w => w.startsWith(q.split(/\s+/)[0]) && (q.length >= 3))
+            || /^(weather|forecast)\b/.test(q);
+    }
+    function weatherItem() {
+        const w = weather;
+        const base = { glyph: "\u{F0590}", accent: true, weather: true, literal: true };
+        if (!w) return Object.assign(base, { title: "Checking the weather…", sub: "Open-Meteo" });
+        if (w.kind !== "weather")
+            return Object.assign(base, { title: "No weather", sub: w.error || "launcher-weather failed" });
+        const u = "°", n = w.now, t = w.today;
+        return Object.assign(base, {
+            title: n.temp + u + "  " + n.desc, glyph: n.glyph,
+            sub: w.place + " · H " + t.hi + u + "  L " + t.lo + u + " · " + t.pop + "% rain · feels " + n.feels + u
+                 + (w.stale ? " · offline" : "") });
+    }
+    function fetchWeather() {
+        if (weatherProc.running) return;
+        if (weather && weather.kind === "weather" && Date.now() / 1000 - weather.t < 600 && !weather.stale) return;
+        weatherProc.command = [bin + "/launcher-weather"];
+        weatherProc.running = true;
+    }
+    Process {
+        id: weatherProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let d;
+                try { d = JSON.parse(this.text); } catch (e) {}
+                root.weather = d && typeof d === "object" ? d : { kind: "none", error: "launcher-weather failed" };
+                const i = root.results.findIndex(r => r.weather);
+                if (i >= 0) {
+                    const r = root.results.slice();
+                    r[i] = root.weatherItem();
+                    root.results = r;
+                }
+            }
+        }
     }
 
     function calcItem() {
@@ -1612,10 +1669,18 @@ ShellRoot {
         answer = ""; answerErr = ""; answerFor = arg; answering = true; searching = false;
         // stdin from /dev/null: with an open, silent stdin `claude -p` waits
         // 3 s for piped input before it starts.
-        askProc.command = ["sh", "-c", 'exec "$@" </dev/null', "sh", "claude", "-p", "--model", askModel,
+        // a weather question: hand Claude the real forecast, so it needn't search
+        const wx = weatherWords.test(arg) ? bin + "/launcher-weather" : "";
+        // $1 = launcher-weather or "", $2 = the question, then claude and its options
+        askProc.command = ["sh", "-c",
+                           'wx=$1 q=$2; shift 2; ' +
+                           'if [ -n "$wx" ] && w=$("$wx" --brief 2>/dev/null); then ' +
+                           'exec "$@" --append-system-prompt "For weather questions use this forecast instead of searching, for this place unless the user names another. $w" "$q" </dev/null; fi; ' +
+                           'exec "$@" "$q" </dev/null',
+                           "sh", wx, arg, "claude", "-p", "--model", askModel,
                            "--tools", askWeb ? "WebSearch" : "", "--allowedTools", askWeb ? "WebSearch" : "", "--no-session-persistence",
                            "--strict-mcp-config", "--setting-sources", "", "--output-format", "stream-json",
-                           "--include-partial-messages", "--verbose", "--system-prompt", askSystem(), arg];
+                           "--include-partial-messages", "--verbose", "--system-prompt", askSystem()];
         askProc.running = true;
         askTimeout.restart();
     }
@@ -1820,6 +1885,9 @@ ShellRoot {
         if (it.calc) {
             if (!calcOut) { card.nope(); return; }
             Quickshell.execDetached(["wl-copy", "--", calcOut]);
+        } else if (it.weather) {
+            if (!weather || !weather.url) { card.nope(); return; }
+            Qt.openUrlExternally(weather.url);
         } else if (it.action) {
             // through kstart, like apps, so it gets its own systemd scope
             spawn(it.action.command);
@@ -2064,6 +2132,7 @@ ShellRoot {
                     if (dd.kind === "text") return 16 + Math.max(3, dd.lines.length) * 16 + foot;
                     if (dd.kind === "session") return 16 + 16 + sPrompt.implicitHeight + 14 + 16 + sReply.implicitHeight + foot;
                     if (dd.kind === "app") return 40 + dd.files.length * 36 + foot;
+                    if (dd.kind === "weather") return 14 + dd.days.length * 34 + 8 + foot;
                     if (peekImg.visible) {
                         const r = peekImg.implicitWidth > 0 ? peekImg.implicitHeight / peekImg.implicitWidth : 0.65;
                         return 16 + Math.min(innerW * r, 520) + foot;
@@ -2222,6 +2291,62 @@ ShellRoot {
                         y: 16
                         x: peekPane.cx + peekPane.lean(y + height / 2)
                         opacity: peekPane.fade
+                    }
+                    // weather: the coming days, one row each
+                    Repeater {
+                        model: peekPane.d && peekPane.d.kind === "weather" ? peekPane.d.days : []
+                        Item {
+                            id: wday
+                            required property var modelData
+                            required property int index
+                            width: peekPane.innerW
+                            height: 34
+                            y: 14 + index * 34
+                            x: peekPane.cx + peekPane.lean(y + 17)
+                            opacity: peekPane.fade
+                            Text {
+                                id: wdName
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 42
+                                text: wday.modelData.name
+                                color: root.cFg
+                                font.family: root.uiFont; font.pixelSize: 14; font.weight: Font.DemiBold
+                            }
+                            Text {
+                                id: wdIcon
+                                anchors { left: wdName.right; verticalCenter: parent.verticalCenter }
+                                width: 30
+                                text: wday.modelData.glyph
+                                color: root.cTint
+                                font.family: root.glyphFont; font.pixelSize: 20
+                            }
+                            Text {
+                                anchors { left: wdIcon.right; right: wdPop.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                text: wday.modelData.desc
+                                color: root.cMuted
+                                font.family: root.uiFont; font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                id: wdPop
+                                anchors { right: wdTemp.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                width: 40
+                                horizontalAlignment: Text.AlignRight
+                                text: wday.modelData.pop >= 20 ? wday.modelData.pop + "%" : ""
+                                color: Qt.lighter(root.cTint, 1.2)
+                                font.family: root.uiFont; font.pixelSize: 12
+                            }
+                            Text {
+                                id: wdTemp
+                                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                width: 74
+                                horizontalAlignment: Text.AlignRight
+                                textFormat: Text.StyledText
+                                text: wday.modelData.hi + "°  <font color='" + root.cMuted + "'>" + wday.modelData.lo + "°</font>"
+                                color: root.cFg
+                                font.family: root.uiFont; font.pixelSize: 14
+                            }
+                        }
                     }
                     // folder: what's in it
                     Repeater {
@@ -3377,13 +3502,14 @@ ShellRoot {
                                     }
                                     width: list.width - 2 * list.pad
                                     // the calculator answer gets a big row of its own
-                                    readonly property bool hero: !!row.modelData.calc && !!root.calcOut
+                                    readonly property bool hero: (!!row.modelData.calc && !!root.calcOut)
+                                                               || (!!row.modelData.weather && !!root.weather && root.weather.kind === "weather")
                                     // pinned most-used apps are compact: smaller icon and title, no subtitle
                                     readonly property bool compact: !!row.modelData.pinned || !!row.modelData.child
                                     // matched letters are marked where the title is something that
                                     // was searched for, not the typed text itself (ask, calc, and
                                     // the typed command in Run, flagged `literal`)
-                                    readonly property bool marked: !!root.hlQuery && !row.modelData.literal && !row.modelData.calc
+                                    readonly property bool marked: !!root.hlQuery && !row.modelData.literal && !row.modelData.calc && !row.modelData.weather
                                                                    && !row.modelData.claudeAsk && root.mode !== "claude"
                                     readonly property string action: root.enterLabel(row.modelData)
                                     readonly property bool chip: row.current && !!row.action

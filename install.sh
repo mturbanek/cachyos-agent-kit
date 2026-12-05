@@ -39,7 +39,7 @@ install -m644 systemd/crash-watch.service systemd/update-watch.path systemd/upda
 LAUNCHER=
 if command -v qs >/dev/null; then
     LAUNCHER=1
-    install -m755 bin/agent-launcher bin/launcher-emoji bin/launcher-games bin/launcher-peek bin/launcher-sessions "$BIN/"
+    install -m755 bin/agent-launcher bin/launcher-emoji bin/launcher-games bin/launcher-peek bin/launcher-sessions bin/launcher-weather "$BIN/"
     mkdir -p "$HOME/.local/share/agent-kit/launcher"
     install -m644 share/launcher/shell.qml "$HOME/.local/share/agent-kit/launcher/"
     # the version in the launcher's footer: CHANGELOG.md's newest "## X.Y.Z" heading

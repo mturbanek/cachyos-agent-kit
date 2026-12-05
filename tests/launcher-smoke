@@ -3,7 +3,7 @@
 # a throwaway Quickshell instance (its own systemd user unit, sounds off) and
 # drives it through its IPC: open, search, calculator, folder walking, the peek
 # drawer (image, text, folder, unreadable folder, a failing launcher-peek),
-# close. Then checks the instance's log for QML warnings.
+# the weather row (stubbed), close. Then checks the instance's log for QML warnings.
 #
 #   tests/launcher-smoke        exit 0 when everything passes
 #
@@ -137,6 +137,18 @@ n=$(cat "$CALLS" 2>/dev/null | wc -l)
 if [ "$n" -le 2 ]; then echo "  ok    failing launcher-peek runs once ($n)"; PASS=$((PASS + 1))
 else echo "  FAIL  failing launcher-peek ran $n times in ~1 s"; FAIL=$((FAIL + 1)); fi
 ln -sf "$REPO/bin/launcher-peek" "$BIN/launcher-peek"
+
+# weather: a stub forecast (no network), row on top and the days in the drawer
+cat >"$TMP/weather-stub" <<'EOF2'
+#!/bin/sh
+echo '{"kind":"weather","place":"Testville","unit":"F","url":"https://example.invalid","t":'"$(date +%s)"',"stale":false,"now":{"temp":51,"feels":48,"desc":"Cloudy","glyph":"x","wind":5},"today":{"hi":55,"lo":40,"pop":30,"sunrise":"07:00","sunset":"16:15"},"days":[{"name":"Sun","date":"2026-01-04","hi":44,"lo":37,"desc":"Cloudy","glyph":"x","pop":5},{"name":"Mon","date":"2026-01-05","hi":62,"lo":39,"desc":"Rain","glyph":"x","pop":90}]}'
+EOF2
+chmod +x "$TMP/weather-stub"
+ln -sf "$TMP/weather-stub" "$BIN/launcher-weather"
+ipc type "weather"
+expect "weather row on top" '.results[0] == "51°  Cloudy"'
+expect "weather drawer lists the days" '.peekVisible and .peek.kind == "weather"'
+ln -sf "$REPO/bin/launcher-weather" "$BIN/launcher-weather"
 
 ipc close
 expect "closes" '.shown | not'

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.26.0 — 2026-12-05
+- **Weather.** Typing `weather` or `forecast` puts the weather on top, as a big
+  row like the calculator's: now, today's high and low, the chance of rain for
+  the rest of the day, feels-like. The peek drawer lists the next five days;
+  `Enter` or a click opens the full forecast. From Open-Meteo through the new
+  `bin/launcher-weather` (cached 10 minutes, last forecast shown offline); set
+  your place once with `launcher-weather --set "City, ST" --unit F`.
+- **Weather questions answered from real data.** `? will it rain tomorrow`
+  hands Claude the forecast for your place (`launcher-weather --brief`), so it
+  answers in 2–3 s instead of searching and guessing a city from the time zone.
+- `launcher-peek` and `launcher-weather` added to the README's uninstall list.
+- Smoke test: weather row and drawer, with a stub forecast (19 checks).
+
 ## 2.25.0 — 2026-12-05
 - **Quick answers can search the web.** `? question` now lets Haiku run one
   web search when the answer depends on current information (news, weather,
