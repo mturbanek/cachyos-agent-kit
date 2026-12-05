@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.27.1 — 2026-12-05
+- README demo is now an animated WebP (`docs/launcher-demo.webp`, 1280x720,
+  30 fps, 6.9 MB) instead of a GIF: full color, so the glass and gradient
+  wallpaper no longer dither into a crosshatch. Re-recorded, still with a
+  stand-in weather place.
+
 ## 2.27.0 — 2026-12-05
 - **Weather place at install time.** `install.sh` asks once for your city when
   none is set (Enter skips), or takes `AGENT_WEATHER_PLACE` (and

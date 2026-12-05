@@ -80,7 +80,7 @@ This endpoint is undocumented and may change.
 
 ## Launcher
 
-![The launcher: most-used apps, fuzzy search, math and unit conversion as you type, the weather with the week ahead in the peek drawer, a quick answer from Claude, sliding between modes, emoji, and walking folders with the peek drawer](docs/launcher-demo.gif)
+![The launcher: most-used apps, fuzzy search, math and unit conversion as you type, the weather with the week ahead in the peek drawer, a quick answer from Claude, sliding between modes, emoji, and walking folders with the peek drawer](docs/launcher-demo.webp)
 
 `Meta+Space` opens it; `Esc`, the key again, or a click outside closes it. Type to search:
 
