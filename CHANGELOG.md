@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.24.1 — 2026-12-05
+- New README demo GIF in the current look: title card, captions per mode,
+  the thinking indicator and a streamed answer, folder walking with the
+  peek drawer (1120x630, 20 fps, 48 s).
+
 ## 2.24.0 — 2026-12-05
 - **Removed the OLED screensaver** (`share/screensaver/`,
   `agent-screensaver.service`) and its README section. If you turned it on,

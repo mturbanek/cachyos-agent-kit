@@ -74,7 +74,7 @@ This endpoint is undocumented and may change.
 
 ## Launcher
 
-![The launcher sliding through its modes: apps, run, windows, Claude sessions, ask Claude, calculate, emoji](docs/launcher-demo.gif)
+![The launcher: most-used apps, fuzzy search, math and unit conversion as you type, a quick answer from Claude, sliding between modes, emoji, and walking folders with the peek drawer](docs/launcher-demo.gif)
 
 `Meta+Space` opens it; `Esc`, the key again, or a click outside closes it. Type to search:
 
