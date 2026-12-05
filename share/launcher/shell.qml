@@ -4,7 +4,8 @@
 //   (text)      apps, ranked by fuzzy match + how often you open them;
 //               plain arithmetic is answered inline (Enter copies it)
 //   ? text      ask Claude: Enter streams a short answer into the card (Haiku;
-//               AGENT_LAUNCHER_MODEL to change), Enter again copies it,
+//               AGENT_LAUNCHER_MODEL to change; one web search when the
+//               question needs current info), Enter again copies it,
 //               Shift+Enter continues in Claude Code (agent-launch)
 //   = expr      qalc: units, conversions, functions ("= 3 ft to cm")
 //   > cmd       run a command in kitty
@@ -1579,29 +1580,42 @@ ShellRoot {
 
     // ---- quick answers (? …) -------------------------------------------------
     // Enter in Ask Claude streams a short answer from `claude -p` into the
-    // card: no tools, no settings, no session saved.
+    // card: no settings, no session saved, and one tool, WebSearch, for
+    // questions about things after the model's training (AGENT_LAUNCHER_WEB=0
+    // turns it off). Most questions never search and stay fast.
     readonly property string askModel: Quickshell.env("AGENT_LAUNCHER_MODEL") || "haiku"
-    readonly property string askSystem:
-        "You answer quick questions typed into a desktop launcher on a Linux PC (CachyOS, KDE Plasma). " +
-        "Lead with the answer. Be brief: one to four short sentences, or a short list, under 90 words. " +
-        "Markdown is rendered: use **bold**, `code` and short lists where they help, never headings or tables. " +
-        "No preamble, no follow-up offers. If it really needs a long answer, tools or the user's files, " +
-        "give the short version and add that Shift+Enter continues in Claude Code."
+    readonly property bool askWeb: Quickshell.env("AGENT_LAUNCHER_WEB") !== "0"
+    function askSystem() {
+        const now = new Date();
+        return "You answer quick questions typed into a desktop launcher on a Linux PC (CachyOS, KDE Plasma). " +
+            "Today is " + Qt.formatDateTime(now, "dddd d MMMM yyyy, h:mm AP t") + ". " +
+            "Lead with the answer. Be brief: one to four short sentences, or a short list, under 90 words. " +
+            "Markdown is rendered: use **bold**, `code` and short lists where they help, never headings or tables. " +
+            "No preamble, no follow-up offers. " +
+            (askWeb ? "Use web search only when the answer depends on current or live information (news, weather, " +
+                      "prices, scores, latest versions, recent events) or something you don't know; search at most once. " +
+                      "When you searched, end with one source as a short markdown link, not a list. " +
+                      "If location matters and the user didn't give one, say which place you assumed from the time zone. " : "") +
+            "If it really needs a long answer, other tools or the user's files, " +
+            "give the short version and add that Shift+Enter continues in Claude Code.";
+    }
     property string answer: ""
     property string answerFor: ""      // the question the answer belongs to
     property bool answering: false
+    property bool searching: false     // a web search is under way
     property string answerErr: ""
     readonly property bool answerShown: mode === "claude" && !!answerFor
 
     function ask() {
         if (!arg) { card.nope(); return; }
         if (askProc.running) askProc.running = false;
-        answer = ""; answerErr = ""; answerFor = arg; answering = true;
+        answer = ""; answerErr = ""; answerFor = arg; answering = true; searching = false;
         // stdin from /dev/null: with an open, silent stdin `claude -p` waits
         // 3 s for piped input before it starts.
-        askProc.command = ["sh", "-c", 'exec "$@" </dev/null', "sh", "claude", "-p", "--model", askModel, "--tools", "", "--no-session-persistence",
+        askProc.command = ["sh", "-c", 'exec "$@" </dev/null', "sh", "claude", "-p", "--model", askModel,
+                           "--tools", askWeb ? "WebSearch" : "", "--allowedTools", askWeb ? "WebSearch" : "", "--no-session-persistence",
                            "--strict-mcp-config", "--setting-sources", "", "--output-format", "stream-json",
-                           "--include-partial-messages", "--verbose", "--system-prompt", askSystem, arg];
+                           "--include-partial-messages", "--verbose", "--system-prompt", askSystem(), arg];
         askProc.running = true;
         askTimeout.restart();
     }
@@ -1609,13 +1623,13 @@ ShellRoot {
         askTimeout.stop();
         if (askProc.running) askProc.running = false;
         if (answering && !answer) answerErr = "Stopped";
-        answering = false;
+        answering = false; searching = false;
     }
     function clearAnswer() {
         stopAnswer();
         answer = ""; answerErr = ""; answerFor = "";
     }
-    Timer { id: askTimeout; interval: 45000; onTriggered: { root.stopAnswer(); if (!root.answer) root.answerErr = "Claude took too long"; } }
+    Timer { id: askTimeout; interval: 60000; onTriggered: { root.stopAnswer(); if (!root.answer) root.answerErr = "Claude took too long"; } }
 
     Process {
         id: askProc
@@ -1625,8 +1639,15 @@ ShellRoot {
                 let d;
                 try { d = JSON.parse(line); } catch (e) { return; }
                 if (d.type === "stream_event" && d.event && d.event.type === "content_block_delta"
-                        && d.event.delta && d.event.delta.type === "text_delta")
+                        && d.event.delta && d.event.delta.type === "text_delta") {
+                    root.searching = false;
                     root.answer += d.event.delta.text;
+                } else if (d.type === "stream_event" && d.event && d.event.type === "content_block_start"
+                        && d.event.content_block && d.event.content_block.type === "tool_use") {
+                    // searching: drop any "let me look that up" said before it
+                    root.searching = true;
+                    root.answer = "";
+                }
                 else if (d.type === "result" && d.is_error)
                     root.answerErr = String(d.result || "Claude couldn't answer").slice(0, 160);
             }
@@ -1634,7 +1655,7 @@ ShellRoot {
         onExited: (code) => {
             askTimeout.stop();
             if (!root.answering) return;
-            root.answering = false;
+            root.answering = false; root.searching = false;
             if (!root.answer && !root.answerErr) root.answerErr = code === 0 ? "No answer" : "Claude couldn't answer (is it logged in?)";
             if (root.answer) card.answered();
         }
@@ -1683,7 +1704,7 @@ ShellRoot {
     }
     readonly property string footerLeft: powerArmed ? (powerArmed === "reboot" ? "Click again to restart" : "Click again to shut down")
         : listening ? (voxState === "recording" ? "Listening" : "Transcribing")
-        : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
+        : mode === "claude" ? (answering ? (answer ? "Claude is answering…" : searching ? "Claude is searching the web…" : "Claude is thinking…") : answer ? "Claude " + askModel : "Claude " + askModel + " · quick answers")
         : mode === "calc" || (results[0] && results[0].calc) ? "qalc"
         : mode === "emoji" ? emojis.length + " emoji"
         : mode === "run" ? "kitty"
@@ -3048,7 +3069,7 @@ ShellRoot {
                                     Text {
                                         id: thinkText
                                         anchors { left: thinkShape.right; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                                        text: "Thinking"
+                                        text: root.searching ? "Searching the web" : "Thinking"
                                         color: root.cMuted
                                         font.family: root.uiFont
                                         font.pixelSize: 15

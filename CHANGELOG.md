@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.25.0 — 2026-12-05
+- **Quick answers can search the web.** `? question` now lets Haiku run one
+  web search when the answer depends on current information (news, weather,
+  prices, latest versions). The card says "Searching the web" while it does,
+  drops any preamble said before the search, and ends the answer with one
+  clickable source. Questions it can answer itself don't search and stay fast
+  (2–3 s; searched answers take 5–15 s). It's given today's date and time
+  zone. `AGENT_LAUNCHER_WEB=0` turns it off. Timeout raised to 60 s.
+
 ## 2.24.1 — 2026-12-05
 - New README demo GIF in the current look: title card, captions per mode,
   the thinking indicator and a streamed answer, folder walking with the
