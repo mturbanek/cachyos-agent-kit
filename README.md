@@ -1,6 +1,6 @@
 # cachyos-agent-kit
 
-A set of small tools that make Claude Code feel like part of a KDE Plasma desktop instead of something you open in a terminal. One key brings up an agent, a keyboard-first launcher handles apps, files, math and quick questions, and the system watches for crashes, bad updates and slow weeks, then offers to hand the problem straight to Claude. It's written for CachyOS on Plasma 6, but most of it works on any Arch-based Plasma setup.
+A set of small tools that make Claude Code feel like part of a KDE Plasma desktop instead of something you open in a terminal. One key brings up an agent, a keyboard-first launcher handles apps, files, math and quick questions, and the system watches for crashes, botched updates and anything odd in a weekly health check, then offers to hand the problem straight to Claude. It's written for CachyOS on Plasma 6, but most of it works on any Arch-based Plasma setup.
 
 Here's what's in it:
 
