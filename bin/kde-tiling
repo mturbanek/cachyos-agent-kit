@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Omarchy-style tiling and keybinds on KDE Plasma 6 (Polonium + KWin).
+"""Keyboard-driven tiling and keybinds on KDE Plasma 6 (Polonium + KWin).
 
 usage: kde-tiling install [--kwinscript PATH]   install Polonium, desktops, keys
        kde-tiling restore                      put every touched key/setting back

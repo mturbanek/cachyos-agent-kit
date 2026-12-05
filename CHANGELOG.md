@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.23.1 — 2026-12-05
+- README: rewrote the intro and added a "How it's built" section covering
+  the languages, Qt/KDE modules and tools the kit uses.
+
 ## 2.23.0 — 2026-11-30
 - **Slant matches the launcher's new look:** the selected tile's edge is lit
   from above (white-tinted at the top, fading into the accent down the sides,
@@ -548,7 +552,7 @@ Voice is now part of the launcher; the separate dictation add-on is gone.
   anything.
 
 ## 1.13.0 — 2026-11-11
-- `kde-tiling` (opt-in; the installer only copies it): Omarchy-style
+- `kde-tiling` (opt-in; the installer only copies it): keyboard-driven
   tiling on Plasma with Polonium, 5 desktops, gaps, dimmed inactive
   windows, and the keys in the README. `restore` puts back every key and
   setting it touched; `status` lists them.

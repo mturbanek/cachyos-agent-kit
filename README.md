@@ -1,6 +1,8 @@
 # cachyos-agent-kit
 
-Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude Code.
+A set of small tools that make Claude Code feel like part of a KDE Plasma desktop instead of something you open in a terminal. One key brings up an agent, a keyboard-first launcher handles apps, files, math and quick questions, and the system watches for crashes, bad updates and slow weeks, then offers to hand the problem straight to Claude. It's written for CachyOS on Plasma 6, but most of it works on any Arch-based Plasma setup.
+
+Here's what's in it:
 
 - **One-key agent:** `Meta+`` brings up your Claude Code window (or opens one, in `~/work`, in auto permission mode); press it again to tuck it away. `Meta+Alt+`` always opens a new one.
 - **Launcher:** `Meta+Space` opens a keyboard-first, frosted-glass launcher: apps ranked by match and how often you use them, inline math, `?` for quick Claude answers right in the launcher, `=` for qalc conversions, `>` to run a command, `:` for emoji, `w` to switch windows, Steam and Faugus games right in the app search, `c` to resume a Claude Code session, home controls, and lock/sleep/restart/shut down/log out.
@@ -16,8 +18,19 @@ Omarchy-style AI agent integration for CachyOS / KDE Plasma, built around Claude
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
 - **Slant Alt+Tab switcher:** floating slanted glass tiles of your windows that fall into place from the top of the screen, each at its own speed and tilt; the selected window glows in your accent color and the row leans as it slides. Pick it in System Settings → Task Switcher.
 - **OLED screensaver (opt-in):** after 3 minutes idle, slow aurora curtains on black with a dim clock that wanders, colored by time of day (your accent by day). Stays away during video and games; any key, click or mouse movement dismisses it.
-- **Tiling (opt-in):** `kde-tiling install` gives Plasma Omarchy-style tiling and keys with Polonium: `Meta+1…5` desktops, `Meta+arrows` focus, `Meta+Return` terminal, `Meta+W` close. `kde-tiling restore` undoes all of it.
+- **Tiling (opt-in):** `kde-tiling install` turns Plasma into a keyboard-driven tiling desktop with Polonium: `Meta+1…5` desktops, `Meta+arrows` focus, `Meta+Return` terminal, `Meta+W` close. `kde-tiling restore` undoes all of it.
 - **fish abbreviations:** `cx` (claude, auto mode), `cxc` (continue last session), `cxa` (new agent window).
+
+## How it's built
+
+There's no daemon framework or build step: each feature is a small script or QML file wired into the desktop with systemd user units, KDE global shortcuts and D-Bus.
+
+- **QML (Qt 6 / Qt Quick)** for everything you see. The launcher and screensaver run on [Quickshell](https://quickshell.org) (Wayland layer-shell windows, `Quickshell.Io` for talking to helper processes) and lean on `QtQuick.Shapes` for the slanted card, `QtQuick.Effects` (MultiEffect) for blur, glow and masks, and `QtMultimedia` for sound. The usage widget is a Plasma 6 plasmoid built with Kirigami and Plasma components, and the Slant switcher is a KWin tabbox script.
+- **Python 3** for the helpers that need real logic: the launcher's back ends (file previews, Claude session list, games, emoji), the usage widget's data, shortcut binding, `kde-tiling`, Firefox crash dumps and the lighting cues. It sticks to the standard library plus `dbus-python` for D-Bus calls (kglobalaccel, KWin). The OpenRGB client is a small hand-written implementation of the OpenRGB SDK protocol (`bin/openrgb_sdk.py`), so no extra package is needed. The launcher's sound effects were synthesized once with NumPy; that script isn't needed to run anything.
+- **Bash** for the glue and the watchers: the installer, launching and focusing the agent window, clipboard and OCR handoffs, reminders, crash watching, and the update and health checks.
+- **systemd user units** tie it together: services for the launcher, crash watcher and lighting cues, timers for the health check and each reminder, and a path unit that notices when pacman takes its lock so the update check can run afterwards.
+
+Command-line tools it calls along the way: `claude` (Claude Code), `kitty`, `jq`, `notify-send`, `qdbus6`/`busctl`, `kstart`, `wl-clipboard`, `qalc` (conversions), `fd` (file search), `sqlite3` (app usage history), `spectacle` + `tesseract` (OCR), and `ffmpegthumbnailer`/`pdftoppm` (previews). Optional pieces bring their own: [Voxtype](https://github.com/peteonrails/voxtype) for voice, [OpenRGB](https://openrgb.org) for lighting, [Polonium](https://github.com/zeroxoneafour/polonium) for tiling.
 
 ## Install
 
