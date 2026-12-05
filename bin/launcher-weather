@@ -9,7 +9,9 @@
          "t": 1793441720}
       or {"kind": "none", "error": "..."} (no place set, or offline with no cache)
     launcher-weather --brief           the same as plain text, plus the next 24 hours, for Claude
-    launcher-weather --set "CITY, ST"  look the place up and save it (and --unit F|C)
+    launcher-weather --set "CITY, ST"  look the place up and save it (and --unit F|C;
+                                       default °F for US places, °C elsewhere)
+    launcher-weather --show            the saved place, or nothing (exit 1) if none
 
 The place lives in ~/.local/state/agent-kit/launcher-settings.json under
 "weather" ({"place", "lat", "lon", "tz", "country", "unit"}); only the
@@ -66,9 +68,15 @@ def code(c, day=True):
 
 
 def get(url, params):
-    with urllib.request.urlopen(urllib.request.Request(url + "?" + urllib.parse.urlencode(params), headers=UA),
-                                timeout=6) as r:
-        return json.load(r)
+    req = urllib.request.Request(url + "?" + urllib.parse.urlencode(params), headers=UA)
+    for attempt in (1, 2):      # one retry: a DNS or Wi-Fi blip shouldn't show as "no weather"
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.load(r)
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(0.6)
 
 
 def load_settings():
@@ -98,11 +106,14 @@ def set_place(text, unit):
     if not res:
         sys.exit(f"launcher-weather: no place called {text!r}")
     r = res[0]
-    label = name.title() + (", " + region.upper() if region and region.upper() in US_STATES else
-                            ", " + r.get("admin1", r.get("country", "")) if r.get("admin1") or r.get("country") else "")
+    if region:      # as typed, with a state abbreviation in capitals
+        label = f"{name.title()}, {region.upper() if region.upper() in US_STATES else region}"
+    else:
+        label = name.title() + (", " + (r.get("admin1") or r.get("country")) if r.get("admin1") or r.get("country") else "")
     s = load_settings()
     w = {"place": label, "lat": r["latitude"], "lon": r["longitude"], "tz": r.get("timezone", "auto"),
-         "country": r.get("country_code", ""), "unit": unit or (s.get("weather") or {}).get("unit") or "C"}
+         "country": r.get("country_code", ""),
+         "unit": unit or ("F" if r.get("country_code") == "US" else "C")}
     s["weather"] = w
     save_settings(s)
     try:
@@ -197,9 +208,16 @@ def brief(w, c, s):
 def main():
     a = sys.argv[1:]
     if a[:1] == ["--set"] and len(a) >= 2:
-        unit = a[a.index("--unit") + 1].upper() if "--unit" in a else None
+        unit = a[a.index("--unit") + 1].upper() if "--unit" in a and a.index("--unit") + 1 < len(a) else None
+        if unit not in (None, "F", "C"):
+            sys.exit("launcher-weather: --unit is F or C")
         return set_place(a[1], unit)
     w = load_settings().get("weather") or {}
+    if a[:1] == ["--show"]:
+        if not w.get("lat"):
+            sys.exit(1)
+        print(f"{w['place']} (°{w.get('unit', 'C')})")
+        return
     if not w.get("lat"):
         out = {"kind": "none", "error": "no place set: launcher-weather --set \"City, ST\" --unit F"}
         print(out["error"] if "--brief" in a else json.dumps(out))

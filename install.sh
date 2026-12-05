@@ -44,6 +44,19 @@ if command -v qs >/dev/null; then
     install -m644 share/launcher/shell.qml "$HOME/.local/share/agent-kit/launcher/"
     # the version in the launcher's footer: CHANGELOG.md's newest "## X.Y.Z" heading
     sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1 >"$HOME/.local/share/agent-kit/launcher/VERSION"
+    # Weather in the launcher needs a place: AGENT_WEATHER_PLACE (and optionally
+    # AGENT_WEATHER_UNIT=F|C), or asked once here when none is set yet.
+    if [ -n "${AGENT_WEATHER_PLACE:-}" ]; then
+        "$BIN/launcher-weather" --set "$AGENT_WEATHER_PLACE" ${AGENT_WEATHER_UNIT:+--unit "$AGENT_WEATHER_UNIT"} ||
+            echo "Weather: couldn't set \"$AGENT_WEATHER_PLACE\"; try launcher-weather --set \"City, ST\" later."
+    elif ! "$BIN/launcher-weather" --show >/dev/null 2>&1 && [ -t 0 ]; then
+        printf 'Weather for the launcher: your city, e.g. "Portland, OR" or "Lyon, France" (Enter to skip): '
+        read -r place || place=
+        if [ -n "$place" ]; then
+            "$BIN/launcher-weather" --set "$place" ${AGENT_WEATHER_UNIT:+--unit "$AGENT_WEATHER_UNIT"} ||
+                echo "Weather: couldn't find \"$place\"; try launcher-weather --set \"City, ST\" later."
+        fi
+    fi
     mkdir -p "$HOME/.local/share/agent-kit/launcher/sounds"
     install -m644 share/launcher/sounds/*.wav "$HOME/.local/share/agent-kit/launcher/sounds/"
     sed "s|@BIN@|$BIN|" applications/agent-launcher.desktop >"$HOME/.local/share/applications/agent-launcher.desktop"
@@ -112,6 +125,8 @@ else
         echo "Optional: install libqalculate so the launcher can calculate (= 3 ft to cm, or just 2+2)."
     command -v sqlite3 >/dev/null ||
         echo "Optional: install sqlite so the launcher ranks apps by how often KDE has launched them."
+    "$BIN/launcher-weather" --show >/dev/null 2>&1 ||
+        echo "Optional: launcher-weather --set \"City, ST\" (--unit F|C) for weather in the launcher."
     [ -x "$BIN/voxtype" ] ||
         echo "Optional: voice/install.sh adds voice input to the launcher (Alt+Z; ~1.6 GB model)."
 fi

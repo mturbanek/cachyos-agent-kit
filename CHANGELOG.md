@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.27.0 — 2026-12-05
+- **Weather place at install time.** `install.sh` asks once for your city when
+  none is set (Enter skips), or takes `AGENT_WEATHER_PLACE` (and
+  `AGENT_WEATHER_UNIT`) without asking. The unit now defaults to °F for US
+  places and °C elsewhere. `launcher-weather --show` prints the place.
+- `launcher-weather`: a place given with a region keeps it as typed ("Lyon,
+  France", not the province); one retry on a network blip instead of "No weather".
+- New README demo GIF with the weather scene, in the current theme (the demo
+  uses a stand-in place).
+
 ## 2.26.0 — 2026-12-05
 - **Weather.** Typing `weather` or `forecast` puts the weather on top, as a big
   row like the calculator's: now, today's high and low, the chance of rain for

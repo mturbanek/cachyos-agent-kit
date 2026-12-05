@@ -36,12 +36,16 @@ Command-line tools it calls along the way: `claude` (Claude Code), `kitty`, `jq`
 ```sh
 ./install.sh                          # binds Meta+`
 AGENT_SHORTCUT='Meta+Ctrl+A' ./install.sh   # or another key
+AGENT_WEATHER_PLACE='Portland, OR' ./install.sh   # weather place, without the prompt
 ```
+
+Change the weather place any time with `launcher-weather --set "City, ST"` (a US state abbreviation, or a region or country after the comma); `launcher-weather --show` prints the current one.
 
 No root needed. The installer:
 - puts the scripts in `~/.local/bin`, the desktop entry in `~/.local/share/applications`, and abbreviations in `~/.config/fish/conf.d`
 - installs the skills to `~/.claude/skills`, symlinked into `~/.agents/skills`
 - enables the `crash-watch` user service
+- asks once for your city, for the launcher's weather (Enter skips; or set `AGENT_WEATHER_PLACE`, below)
 - binds the shortcut through kglobalaccel over D-Bus. Any action that already uses the key loses only that key; for example, KWin's "Walk Through Windows of Current Application" keeps `Alt+``.
 
 Optional: wl-clipboard, so Ask Claude can take clipboard images (text works without it, through Klipper).
@@ -62,6 +66,8 @@ Then edit `~/.claude/skills/cachyos-system/SKILL.md` to describe your machine. T
 | `AGENT_ASK_SHORTCUT` | ``Meta+Ctrl+` `` | install.sh |
 | `OCR_SHORTCUT` | `Meta+Shift+T` | install.sh |
 | `LAUNCHER_SHORTCUT` | `Meta+Space` | install.sh (launcher; needs Quickshell) |
+| `AGENT_WEATHER_PLACE` | *(asked)* | install.sh: the launcher's weather place, e.g. `Portland, OR` or `Lyon, France` |
+| `AGENT_WEATHER_UNIT` | `F` in the US, else `C` | install.sh, with a place |
 | `OCR_LANGS` | `eng` | ocr-region (e.g. `eng+deu`; needs `tesseract-data-<lang>`) |
 
 ## Usage widget
@@ -74,7 +80,7 @@ This endpoint is undocumented and may change.
 
 ## Launcher
 
-![The launcher: most-used apps, fuzzy search, math and unit conversion as you type, a quick answer from Claude, sliding between modes, emoji, and walking folders with the peek drawer](docs/launcher-demo.gif)
+![The launcher: most-used apps, fuzzy search, math and unit conversion as you type, the weather with the week ahead in the peek drawer, a quick answer from Claude, sliding between modes, emoji, and walking folders with the peek drawer](docs/launcher-demo.gif)
 
 `Meta+Space` opens it; `Esc`, the key again, or a click outside closes it. Type to search:
 
@@ -82,7 +88,7 @@ This endpoint is undocumented and may change.
 |---|---|
 | `fire`, `ffx`, `lc` | apps, by name, word starts, initials or letters within a word, with the matched letters highlighted; ranked by match plus how often you've launched them lately |
 | `2+2*3` | arithmetic is answered as the first row; Enter copies it |
-| `weather`, `forecast` | the weather on top (from `wea` / `fore`): now, today's high and low and the chance of rain for the rest of the day; the peek drawer lists the next five days; `Enter` opens the full forecast (weather.gov in the US, yr.no elsewhere). Needs a place, set once: `launcher-weather --set "Portland, OR" --unit F` |
+| `weather`, `forecast` | the weather on top (from `wea` / `fore`): now, today's high and low and the chance of rain for the rest of the day; the peek drawer lists the next five days; `Enter` opens the full forecast (weather.gov in the US, yr.no elsewhere). Needs a place: install.sh asks for it, or `launcher-weather --set "Portland, OR"` |
 | `= 3 ft to cm` | qalc: units, currencies, functions |
 | `? how many ml in a cup` | `Enter` streams a short answer into the launcher; `Enter` again copies it, `Shift+Enter` continues in Claude Code |
 | `> htop` | runs a command in kitty; below it, the last 50 commands you've run from here, newest first; with the box empty nothing is selected until you press `Down`, and `Shift+Enter` on one puts it in the box to edit |
