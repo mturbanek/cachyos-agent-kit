@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.24.0 — 2026-12-05
+- **Removed the OLED screensaver** (`share/screensaver/`,
+  `agent-screensaver.service`) and its README section. If you turned it on,
+  run `systemctl --user disable --now agent-screensaver.service` and delete
+  `~/.local/share/agent-kit/screensaver` and that unit file.
+
 ## 2.23.1 — 2026-12-05
 - README: rewrote the intro and added a "How it's built" section covering
   the languages, Qt/KDE modules and tools the kit uses.

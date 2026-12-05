@@ -17,7 +17,6 @@ Here's what's in it:
 - **System skill:** `~/.claude/skills/cachyos-system` tells the agent how *your* machine is set up and the rules for changing it.
 - **Usage widget:** a panel widget showing your Claude plan's session (5-hour) and weekly limits, with reset countdowns, the Claude Code vs. chat split, and an "Open Claude Code" button.
 - **Slant Alt+Tab switcher:** floating slanted glass tiles of your windows that fall into place from the top of the screen, each at its own speed and tilt; the selected window glows in your accent color and the row leans as it slides. Pick it in System Settings → Task Switcher.
-- **OLED screensaver (opt-in):** after 3 minutes idle, slow aurora curtains on black with a dim clock that wanders, colored by time of day (your accent by day). Stays away during video and games; any key, click or mouse movement dismisses it.
 - **Tiling (opt-in):** `kde-tiling install` turns Plasma into a keyboard-driven tiling desktop with Polonium: `Meta+1…5` desktops, `Meta+arrows` focus, `Meta+Return` terminal, `Meta+W` close. `kde-tiling restore` undoes all of it.
 - **fish abbreviations:** `cx` (claude, auto mode), `cxc` (continue last session), `cxa` (new agent window).
 
@@ -25,7 +24,7 @@ Here's what's in it:
 
 There's no daemon framework or build step: each feature is a small script or QML file wired into the desktop with systemd user units, KDE global shortcuts and D-Bus.
 
-- **QML (Qt 6 / Qt Quick)** for everything you see. The launcher and screensaver run on [Quickshell](https://quickshell.org) (Wayland layer-shell windows, `Quickshell.Io` for talking to helper processes) and lean on `QtQuick.Shapes` for the slanted card, `QtQuick.Effects` (MultiEffect) for blur, glow and masks, and `QtMultimedia` for sound. The usage widget is a Plasma 6 plasmoid built with Kirigami and Plasma components, and the Slant switcher is a KWin tabbox script.
+- **QML (Qt 6 / Qt Quick)** for everything you see. The launcher runs on [Quickshell](https://quickshell.org) (Wayland layer-shell windows, `Quickshell.Io` for talking to helper processes) and lean on `QtQuick.Shapes` for the slanted card, `QtQuick.Effects` (MultiEffect) for blur, glow and masks, and `QtMultimedia` for sound. The usage widget is a Plasma 6 plasmoid built with Kirigami and Plasma components, and the Slant switcher is a KWin tabbox script.
 - **Python 3** for the helpers that need real logic: the launcher's back ends (file previews, Claude session list, games, emoji), the usage widget's data, shortcut binding, `kde-tiling`, Firefox crash dumps and the lighting cues. It sticks to the standard library plus `dbus-python` for D-Bus calls (kglobalaccel, KWin). The OpenRGB client is a small hand-written implementation of the OpenRGB SDK protocol (`bin/openrgb_sdk.py`), so no extra package is needed. The launcher's sound effects were synthesized once with NumPy; that script isn't needed to run anything.
 - **Bash** for the glue and the watchers: the installer, launching and focusing the agent window, clipboard and OCR handoffs, reminders, crash watching, and the update and health checks.
 - **systemd user units** tie it together: services for the launcher, crash watcher and lighting cues, timers for the health check and each reminder, and a path unit that notices when pacman takes its lock so the update check can run afterwards.
@@ -128,27 +127,6 @@ It runs as `agent-launcher.service` (Quickshell) and stays loaded, so it opens i
 - `Tab`/`Shift+Tab` (and `←`/`→`) slide the row; the tiles lean into the motion and spring back upright when it stops. The window title sits on a small chip under the selected tile. Click a tile to switch to it.
 
 It runs inside KWin, so it sticks to QtQuick (no sounds). KWin caches a switcher's QML until KWin restarts, so after updating it, log out and back in to see the change; to try edits right away, install a copy under a new `Id` and select that.
-
-## Screensaver (opt-in)
-
-An OLED-friendly screensaver: slow aurora curtains on black (most of the screen stays off, and nothing stays lit in one place) with a dim 12-hour clock that wanders across the screen over several minutes. Night is deep indigo and teal and dimmer, dawn rose and amber, day your Plasma accent, dusk magenta and orange. It runs as `agent-screensaver.service` (Quickshell, `share/screensaver/`); the aurora is a shader drawn at a third of the resolution, 24 times a second (about 13% of one core and 10 W of GPU while it shows, nothing while it doesn't).
-
-- Shows after 3 minutes without input (`AGENT_SCREENSAVER_IDLE=<seconds>` in the service's environment to change it).
-- Stays away while something asks to keep the screen on: video players and fullscreen browsers (Wayland idle inhibitors), and games and players that ask Plasma (`org.freedesktop.ScreenSaver`, checked through PowerDevil). Not shown while the screen is locked.
-- Any key, click or mouse movement dismisses it. The key that wakes it is swallowed, so it doesn't land in the window underneath.
-
-`./install.sh` installs it but doesn't turn it on, because it only makes sense with Plasma's timings changed: Plasma's lock screen covers everything, so by default it would take over at 5 minutes. To turn it on:
-
-```sh
-systemctl --user enable --now agent-screensaver.service
-# no dimming, lock when the screen turns off (10 min), sleep unchanged
-kwriteconfig6 --file powerdevilrc --group AC --group Display --key DimDisplayWhenIdle false
-kwriteconfig6 --file powerdevilrc --group AC --group Display --key LockBeforeTurnOffDisplay true
-kwriteconfig6 --file kscreenlockerrc --group Daemon --key Timeout 10
-qdbus6 org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement reparseConfiguration
-```
-
-That gives: screensaver from 3 minutes, screen off and lock at 10, sleep at 15 (Plasma's default). The machine stays unlocked 5 minutes longer than Plasma's default while idle. Try it right away with `qs -p ~/.local/share/agent-kit/screensaver ipc call screensaver start` (`stop` to end it). Quickshell caches the shader: restart the service after changing `aurora.frag` (install.sh does).
 
 ## Tiling (opt-in)
 
