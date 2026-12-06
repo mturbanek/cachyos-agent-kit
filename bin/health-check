@@ -92,6 +92,11 @@ lockups=$(last -x --since "-${DAYS}days" 2>/dev/null | grep -i crash)
 
 entered=$(journalctl --since "$SINCE" -t systemd-sleep -o cat --no-pager 2>/dev/null | grep -c "Performing sleep operation")
 woke=$(journalctl --since "$SINCE" -t systemd-sleep -o cat --no-pager 2>/dev/null | grep -c "System returned from sleep")
+# A sleep still unmatched in the running boot woke: we're running. That happens
+# when the Persistent timer fires on wake, before systemd-sleep logs its return.
+last_sleep=$(journalctl -b 0 --since "$SINCE" -t systemd-sleep -o cat --no-pager 2>/dev/null |
+    grep -E "Performing sleep operation|System returned from sleep" | tail -n 1)
+[[ $last_sleep == *"Performing sleep operation"* ]] && woke=$((woke + 1))
 if (( entered > woke )); then
     add problem "suspend never woke: $((entered - woke)) of $entered (likely a hard lockup)"
 else

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.28.1 — 2026-12-06
+- **health-check: no false "suspend never woke".** When the Sunday timer was
+  missed during sleep, it fired on wake and counted that sleep a fraction of a
+  second before systemd-sleep logged the return. A sleep still unmatched in
+  the running boot is now counted as woken.
+
 ## 2.28.0 — 2026-12-06
 - **Slide-in entrance.** The launcher now slides in from the right edge of the
   screen to the centre, leaning into the move and straightening as it settles
