@@ -140,6 +140,11 @@ ShellRoot {
     // see-through card (0.80: text less crisp); both styles use cBase at 0.88.
     // AGENT_LAUNCHER_STYLE=classic starts with the old look; IPC `style fresh|classic` flips it.
     property bool fresh: Quickshell.env("AGENT_LAUNCHER_STYLE") !== "classic"
+    // Entrance: "slide" (the default) comes in from the screen's right edge to
+    // the centre and leaves the same way; "drop" glides down-left into place
+    // (before 2.28). AGENT_LAUNCHER_ENTRY=drop, or IPC `entry slide|drop`.
+    property string entry: Quickshell.env("AGENT_LAUNCHER_ENTRY") === "drop" ? "drop" : "slide"
+    readonly property bool slideIn: entry === "slide"
 
     // UI font: the first of these that is installed (Inter: pacman -S inter-font).
     // Fresh prefers Adwaita Sans (Inter-derived, ships with GNOME/libadwaita) next.
@@ -191,7 +196,10 @@ ShellRoot {
             effectDefault:  t(180, [0.34, 0.80, 0.34, 1.00]),
             effectSlow:     t(260, [0.34, 0.88, 0.34, 1.00]),
             exitFast:       t(130, [0.3, 0, 0.8, 0.15]),
-            exitDefault:    t(190, [0.3, 0, 0.8, 0.15])
+            exitDefault:    t(190, [0.3, 0, 0.8, 0.15]),
+            // the slide entrance crosses half the screen: longer, a small settle
+            slideIn:        t(460, [0.16, 1.06, 0.30, 1.00]),
+            slideOut:       t(240, [0.45, 0, 0.85, 0.30])
         };
     }
 
@@ -266,7 +274,7 @@ ShellRoot {
             x1 = Math.max(x1, r.x + r.width); y1 = Math.max(y1, r.y + r.height);
         }
         return { layer: win.WlrLayershell.layer === WlrLayer.Overlay ? "overlay" : "background",
-                 opacity: Math.round(card.opacity * 1000) / 1000, cardY: card.y, glide: card.glide,
+                 opacity: Math.round(card.opacity * 1000) / 1000, cardX: card.x, cardY: card.y, glide: card.glide, slide: Math.round(card.slide * 1000) / 1000,
                  blurStripsOn: on, blurBox: [x0, y0, x1 - x0, y1 - y0], blurRegion: !!win.BackgroundEffect.blurRegion,
                  masked: !!win.mask.item };
     }
@@ -298,6 +306,8 @@ ShellRoot {
         function type(text: string): void { root.setQuery(text); }
         // style comparison: "fresh" or "classic"
         function style(name: string): string { root.fresh = name === "fresh"; return root.fresh ? "fresh" : "classic"; }
+        // entrance comparison: "slide" (from the right edge) or "drop"
+        function entry(name: string): string { root.entry = name === "slide" ? "slide" : "drop"; return root.entry; }
         // debugging/tests: show (or end) the waiting-for-Claude state without asking anything
         function thinkDemo(on: bool): void {
             if (askProc.running) return;      // a real question is in flight
@@ -1998,7 +2008,10 @@ ShellRoot {
             width: 720
             height: box.height
             // nudged right so a typical tall card (the A–Z list) looks centred
-            x: Math.round((win.width - width) / 2 + root.slantRest * 260 + glide * 26) + shake
+            x: Math.round((win.width - width) / 2 + root.slantRest * 260 + glide * 26 + slide * slideSpan) + shake
+            // slide: 0 in place .. 1 just past the screen's right edge (entry "slide")
+            property real slide: 0
+            readonly property real slideSpan: (win.width - width) / 2 + width + 60
             readonly property real y0: Math.round(win.height * 0.2)
             transformOrigin: Item.Top
 
@@ -2039,16 +2052,44 @@ ShellRoot {
             // as it lands (springy, OutBack); closes back up-right, quickly.
             // glide: 0 in place .. 1 up and to the right (see x)
             property real glide: 0
-            state: root.shown ? "on" : "off"
+            state: root.shown ? "on" : root.slideIn ? "offSlide" : "off"
             states: [
                 State { name: "on";  PropertyChanges { card.y: card.y0; card.opacity: 1; card.scale: 1; card.glide: 0
-                                                       root.slant: root.slantRest } },
+                                                       card.slide: 0; root.slant: root.slantRest } },
+                // slide entry: off is just past the right edge, level and full size;
+                // a launch still flies up and fades (the fling carries the eye)
+                State { name: "offSlide"; PropertyChanges { card.y: card.y0 - (root.launched ? 48 : 0); card.opacity: 0
+                                                       card.scale: root.launched ? 1.02 : 1
+                                                       card.glide: 0; card.slide: root.launched ? 0 : 1
+                                                       root.slant: root.launched ? 0.2 : 0.24 } },
                 State { name: "off"; PropertyChanges { card.y: card.y0 - (root.launched ? 48 : 30); card.opacity: 0
                                                        card.scale: root.launched ? 1.02 : 0.96
                                                        card.glide: root.launched ? 1.4 : 1
                                                        root.slant: root.launched ? 0.2 : 0.26 } }
             ]
             transitions: [
+                // slide entry: in from the right, leaning into the move and
+                // straightening as it settles; out the same way, quicker
+                Transition {
+                    from: "offSlide"; to: "on"
+                    enabled: root.motion
+                    NumberAnimation { property: "opacity"; duration: root.mo.effectFast.d }
+                    NumberAnimation { properties: "slide,y,scale,glide"; duration: root.mo.slideIn.d; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.slideIn.c }
+                    NumberAnimation { target: root; property: "slant"; duration: root.mo.spatialSlow.d + 80; easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.spatialSlow.c }
+                },
+                Transition {
+                    from: "on"; to: "offSlide"
+                    enabled: root.motion
+                    NumberAnimation { properties: "slide,scale,y"; duration: root.launched ? root.mo.exitDefault.d : root.mo.slideOut.d
+                                       easing.type: Easing.BezierSpline; easing.bezierCurve: root.launched ? root.mo.exitDefault.c : root.mo.slideOut.c }
+                    // opaque while it travels (offscreen by the end), then gone
+                    SequentialAnimation {
+                        PauseAnimation { duration: root.launched ? 0 : root.mo.slideOut.d - 40 }
+                        NumberAnimation { target: card; property: "opacity"; duration: root.launched ? root.mo.exitDefault.d : 40 }
+                    }
+                    NumberAnimation { target: root; property: "slant"; duration: root.mo.slideOut.d
+                                       easing.type: Easing.BezierSpline; easing.bezierCurve: root.mo.slideOut.c }
+                },
                 Transition {
                     to: "on"
                     enabled: root.motion

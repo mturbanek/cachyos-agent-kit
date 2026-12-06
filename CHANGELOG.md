@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.28.0 — 2026-12-06
+- **Slide-in entrance.** The launcher now slides in from the right edge of the
+  screen to the centre, leaning into the move and straightening as it settles
+  with a slight bounce, and slides back out to the right when closed. Launching
+  something still flies the card up and fades it. `AGENT_LAUNCHER_ENTRY=drop`
+  in the service's environment brings back the old drop-in; IPC
+  `entry slide|drop` flips it until the next restart.
+- `state()` reports the card's `cardX` and `slide`, for tests.
+
 ## 2.27.3 — 2026-12-05
 - README demo is now AVIF (`docs/launcher-demo.avif`, 10-bit AV1, 1600x900,
   3.5 MB): WebP's 8-bit encoding turned the dark gradient wallpaper into
