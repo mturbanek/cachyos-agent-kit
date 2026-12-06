@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.27.3 — 2026-12-05
+- README demo is now AVIF (`docs/launcher-demo.avif`, 10-bit AV1, 1600x900,
+  3.5 MB): WebP's 8-bit encoding turned the dark gradient wallpaper into
+  blocky bands; AV1 keeps it smooth and the text sharp at a fifth of the size.
+- Re-recorded. The 2.27.0–2.27.2 demos briefly showed an app's recent files
+  while "weather" was being typed; they've been replaced in history and the
+  demo now skips straight past that point.
+
 ## 2.27.2 — 2026-12-05
 - Sharper README demo: re-recorded on the new wallpaper, cropped tight around
   the card and drawer and kept pixel for pixel (1600x900, no downscaling),
