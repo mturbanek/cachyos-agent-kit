@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.27.2 — 2026-12-05
+- Sharper README demo: re-recorded on the new wallpaper, cropped tight around
+  the card and drawer and kept pixel for pixel (1600x900, no downscaling),
+  WebP quality 90. Captions sit lower so tall cards never touch them.
+
 ## 2.27.1 — 2026-12-05
 - README demo is now an animated WebP (`docs/launcher-demo.webp`, 1280x720,
   30 fps, 6.9 MB) instead of a GIF: full color, so the glass and gradient
